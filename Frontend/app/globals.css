@@ -1,0 +1,317 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+:root {
+  --bg-primary: #F4F4F2;
+  --surface-secondary: #E8E8E8;
+  --accent-muted: #BBBFCA;
+  --dark-primary: #495464;
+  --dark-accent: #363E4B;
+}
+
+@layer base {
+  * {
+    border-color: #BBBFCA;
+  }
+  
+  html {
+    /* Keep scrolling on the browser's native compositor path. */
+    background-color: var(--bg-primary);
+    color: var(--dark-primary);
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+  }
+
+  body {
+    background-color: var(--bg-primary);
+    color: var(--dark-primary);
+    overflow-x: hidden;
+    /* Keep page content out of the status bar / notch on the native app
+       (iOS + Android edge-to-edge). 0 in a normal desktop/mobile browser. */
+    padding-top: env(safe-area-inset-top, 0px);
+  }
+
+  ::selection {
+    background-color: #495464;
+    color: #F4F4F2;
+  }
+
+  /* Motion audit (accessibility): for users who request reduced motion,
+     collapse ALL movement (position/scale/rotation/animation) to
+     instant — opacity and color still change, so feedback remains.
+     Covers every keyframe + transition in the app in one place. */
+  @media (prefers-reduced-motion: reduce) {
+    *,
+    *::before,
+    *::after {
+      animation-duration: 0.01ms !important;
+      animation-iteration-count: 1 !important;
+      transition-duration: 0.01ms !important;
+      scroll-behavior: auto !important;
+    }
+  }
+}
+
+/* ═══════════════════════════════════════════════════════════════════════
+   PREMIUM MOTION SYSTEM (skill motion-playbook rules: strong ease-out
+   entrances ≤300ms, 30–80ms stagger that never blocks interaction,
+   160ms physical press, transform/opacity only — GPU-friendly)
+   ═══════════════════════════════════════════════════════════════════ */
+:root {
+  --ease-out-strong: cubic-bezier(0.23, 1, 0.32, 1); /* strong UI ease-out */
+  --ease-drawer: cubic-bezier(0.32, 0.72, 0, 1);     /* iOS-like drawer */
+}
+
+/* Page / section entrance — a subtle 12px lift + fade. Apply .animate-page-in
+   to the root of a page's main content container. */
+@keyframes pageIn {
+  from { opacity: 0; transform: translateY(12px); }
+  to   { opacity: 1; transform: translateY(0); }
+}
+.animate-page-in {
+  animation: pageIn 300ms var(--ease-out-strong) both;
+}
+
+/* Staggered grid entrance — children rise in 60ms steps. Decorative only
+   (never blocks interaction); items past the 6th cap at 360ms. */
+@keyframes staggerIn {
+  from { opacity: 0; transform: translateY(10px); }
+  to   { opacity: 1; transform: translateY(0); }
+}
+.stagger > * {
+  animation: staggerIn 300ms var(--ease-out-strong) both;
+}
+.stagger > *:nth-child(1) { animation-delay: 0ms; }
+.stagger > *:nth-child(2) { animation-delay: 60ms; }
+.stagger > *:nth-child(3) { animation-delay: 120ms; }
+.stagger > *:nth-child(4) { animation-delay: 180ms; }
+.stagger > *:nth-child(5) { animation-delay: 240ms; }
+.stagger > *:nth-child(6) { animation-delay: 300ms; }
+.stagger > *:nth-child(n + 7) { animation-delay: 360ms; }
+
+/* Physical press feedback for the primary CTA buttons — the label and
+   icons scale together, so it reads as a real press. */
+.press {
+  transition: transform 160ms var(--ease-out-strong);
+}
+.press:active {
+  transform: scale(0.97);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *, ::before, ::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}
+
+/* Zero-Flash Splash Screen Rules */
+html.shopy-splash-skip #shopy-splash-overlay {
+  display: none !important;
+}
+
+#shopy-splash-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 99999;
+  background-color: #ffffff;
+}
+
+/* Custom Editorial Utilities */
+.tracking-editorial {
+  letter-spacing: 0.15em;
+}
+
+.tracking-widest-plus {
+  letter-spacing: 0.25em;
+}
+
+@layer components {
+  /* Prevent button text from overflowing its bounding box on mobile */
+  button, [role="button"] {
+    max-width: 100%;
+    box-sizing: border-box;
+  }
+}
+
+/* Custom Thin Scrollbar */
+::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+
+::-webkit-scrollbar-track {
+  background: #F4F4F2;
+}
+
+::-webkit-scrollbar-thumb {
+  background: #BBBFCA;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: #495464;
+}
+
+/* ==========================================================================
+   PRINT MEDIA RULES — Isolated High-Fidelity Order Document Printing
+   ========================================================================== */
+
+/* Screen Mode: completely hide print-only container */
+@media screen {
+  .print-only {
+    display: none !important;
+  }
+}
+
+/* Print Mode: isolate ONLY the printable order document */
+@media print {
+  @page {
+    size: A4 portrait;
+    margin: 8mm 10mm;
+  }
+
+  html, body {
+    background: #ffffff !important;
+    background-color: #ffffff !important;
+    color: #111111 !important;
+    font-size: 11pt !important;
+    margin: 0 !important;
+    padding: 0 !important;
+    overflow: visible !important;
+    height: auto !important;
+    -webkit-print-color-adjust: exact !important;
+    print-color-adjust: exact !important;
+  }
+
+  /* 1. Hide everything on the page */
+  body * {
+    visibility: hidden !important;
+  }
+
+  /* 2. Explicitly hide all interactive and administrative elements */
+  header,
+  nav,
+  aside,
+  button,
+  select,
+  input,
+  form,
+  .no-print,
+  [role="navigation"],
+  [aria-label="Open menu"] {
+    display: none !important;
+  }
+
+  /* 3. Make ONLY the printable document and its descendants visible */
+  #printable-order-document,
+  #printable-order-document * {
+    visibility: visible !important;
+  }
+
+  /* 4. Position printable document at the top left of the physical sheet */
+  #printable-order-document {
+    display: block !important;
+    position: absolute !important;
+    left: 0 !important;
+    top: 0 !important;
+    width: 100% !important;
+    max-width: 100% !important;
+    margin: 0 !important;
+    padding: 0 !important;
+    background: #ffffff !important;
+    color: #111111 !important;
+    box-shadow: none !important;
+    border: none !important;
+    page-break-inside: avoid;
+  }
+
+  table {
+    page-break-inside: auto;
+    width: 100% !important;
+  }
+
+  tr {
+    page-break-inside: avoid;
+    page-break-after: auto;
+  }
+
+  thead {
+    display: table-header-group;
+  }
+
+  tfoot {
+    display: table-footer-group;
+  }
+}
+
+/* ============================================================
+   SHOPY boot indicator
+   ----------------------------------------------------------------
+   Shown ONLY when the first HTML has not painted within ~450 ms
+   (cold app launch, slow network). An inline script in the root
+   layout injects #shopy-boot after that delay and removes it on
+   DOMContentLoaded, so fast and service-worker-cached launches
+   never see it. Same brand colors as the native launch screen.
+   ============================================================ */
+#shopy-boot {
+  position: fixed;
+  inset: 0;
+  z-index: 2147483647;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: #F4F4F2;
+  opacity: 1;
+  transition: opacity 0.35s ease;
+}
+
+#shopy-boot.shopy-boot-hide {
+  opacity: 0;
+  pointer-events: none;
+}
+
+#shopy-boot .sb-box {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 18px;
+}
+
+#shopy-boot .sb-ring {
+  width: 34px;
+  height: 34px;
+  border-radius: 50%;
+  border: 2px solid rgba(73, 84, 100, 0.18);
+  border-top-color: #495464;
+  animation: sb-spin 0.9s linear infinite;
+}
+
+#shopy-boot .sb-word {
+  font-family: var(--font-cormorant), "Cormorant Garamond", Georgia, serif;
+  font-size: 15px;
+  font-weight: 500;
+  letter-spacing: 0.35em;
+  text-transform: uppercase;
+  color: #495464;
+}
+
+@keyframes sb-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  #shopy-boot .sb-ring {
+    animation: none;
+  }
+}
+
+@media print {
+  #shopy-boot {
+    display: none !important;
+  }
+}

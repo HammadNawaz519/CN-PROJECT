@@ -1,0 +1,14 @@
+# ==============================================================================
+# Netplan Static IP Configuration - VM3 (Docker Engine VM)
+# File on VM3: /etc/netplan/00-installer-config.yaml or 50-cloud-init.yaml
+# Replace XX with Partner A's roll number suffix (e.g., 05 -> 192.168.05.30)
+# ==============================================================================
+network:
+  version: 2
+  ethernets:
+    enp0s3: # Adapter 1: NAT adapter (DHCP provides internet access and default route)
+      dhcp4: true
+    enp0s8: # Adapter 2: Host-Only adapter (Private lab network - NO default gateway)
+      dhcp4: false
+      addresses:
+        - 192.168.XX.30/24

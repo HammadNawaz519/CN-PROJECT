@@ -1,0 +1,50 @@
+# SHOPY Atelier - Robots.txt
+User-agent: *
+Allow: /
+
+# Sitemap
+Sitemap: https://shopyatelier.vercel.app/sitemap.xml
+
+# Crawl-delay
+Crawl-delay: 10
+
+# Disallow private/admin paths
+Disallow: /admin/
+Disallow: /account/
+Disallow: /api/
+Disallow: /cart
+Disallow: /checkout
+Disallow: /search
+Disallow: /_next/
+Disallow: /api/
+
+# Allow all images for social media crawlers
+User-agent: Twitterbot
+Allow: /og-image.png
+Allow: /og-image-square.png
+Allow: /apple-touch-icon.png
+Allow: /icon-192x192.png
+Allow: /icon-512x512.png
+Allow: /icon-512x512-maskable.png
+Allow: /apple-touch-icon.png
+Allow: /favicon.ico
+
+User-agent: facebookexternalhit
+Allow: /og-image.png
+Allow: /og-image-square.png
+Allow: /apple-touch-icon.png
+Allow: /icon-192x192.png
+Allow: /icon-512x512.png
+Allow: /icon-512x512-maskable.png
+Allow: /apple-touch-icon.png
+Allow: /favicon.ico
+
+User-agent: WhatsApp
+Allow: /og-image.png
+Allow: /og-image-square.png
+Allow: /apple-touch-icon.png
+Allow: /icon-192x192.png
+Allow: /icon-512x512.png
+Allow: /icon-512x512-maskable.png
+Allow: /apple-touch-icon.png
+Allow: /favicon.ico

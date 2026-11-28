@@ -1,0 +1,22 @@
+# ==============================================================================
+# SHOPY - Frontend Nginx Container Dockerfile (Part 5)
+# Base: Debian-based official nginx stable
+# ==============================================================================
+FROM nginx:stable
+
+# Remove default configuration
+RUN rm -f /etc/nginx/conf.d/default.conf
+
+# Copy custom Nginx configuration
+COPY deployment/docker/nginx-docker.conf /etc/nginx/conf.d/default.conf
+
+# Copy compiled static frontend files
+COPY Frontend/out /var/www/app
+
+# Create directory for TLS certificates mounted via volume
+RUN mkdir -p /etc/ssl/lab
+
+# Publish only port 443
+EXPOSE 443
+
+CMD ["nginx", "-g", "daemon off;"]

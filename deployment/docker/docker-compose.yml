@@ -1,0 +1,95 @@
+# ==============================================================================
+# SHOPY - Docker Compose Deployment Specification (Part 5)
+# Target: VM3 (<rollnoA>-docker) with Docker Engine
+# Fixed User-Defined Bridge Network: lab-net
+# Only Port 443 Published to Host
+# ==============================================================================
+
+version: "3.8"
+
+networks:
+  lab-net:
+    name: lab-net
+    driver: bridge
+    ipam:
+      driver: default
+
+volumes:
+  db_data:
+    name: shopy_db_data
+
+services:
+  # 1. Frontend Web Service: Debian-based Nginx serving static files & TLS
+  web:
+    build:
+      context: ../..
+      dockerfile: deployment/docker/Dockerfile.web
+    container_name: web
+    restart: unless-stopped
+    ports:
+      - "443:443"
+    volumes:
+      # Mount TLS certificate generated on Docker VM
+      - /etc/ssl/lab/web.crt:/etc/ssl/lab/web.crt:ro
+      - /etc/ssl/lab/web.key:/etc/ssl/lab/web.key:ro
+    networks:
+      - lab-net
+    depends_on:
+      api:
+        condition: service_healthy
+
+  # 2. Standalone Backend REST API Service
+  api:
+    build:
+      context: ../..
+      dockerfile: deployment/docker/Dockerfile.api
+    container_name: api
+    restart: unless-stopped
+    # Ports are NOT published to the host (internal to lab-net only)
+    expose:
+      - "8000"
+    environment:
+      - NODE_ENV=production
+      - PORT=8000
+      - HOST=0.0.0.0
+      - LAB_IP=192.168.XX.30
+      # Connects to PostgreSQL container by Docker service name "db"
+      - DATABASE_URL=postgresql://${DB_USER:-shopy_user}:${DB_PASS:-ShopyLab2026!Secure}@db:5432/${DB_NAME:-shopy_db}
+      - JWT_SECRET=${JWT_SECRET:-shopy_super_secret_jwt_key_cn_lab_2026_itu_must_be_min_32_chars}
+      - ENCRYPTION_KEY=${ENCRYPTION_KEY:-0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef}
+    networks:
+      - lab-net
+    depends_on:
+      db:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "node", "-e", "require('http').get('http://127.0.0.1:8000/api/v1/health', (r) => process.exit(r.statusCode === 200 ? 0 : 1))"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 15s
+
+  # 3. Database Service: PostgreSQL
+  db:
+    image: postgres:16-alpine
+    container_name: db
+    restart: unless-stopped
+    # Database port is strictly NOT published to host
+    expose:
+      - "5432"
+    environment:
+      - POSTGRES_USER=${DB_USER:-shopy_user}
+      - POSTGRES_PASSWORD=${DB_PASS:-ShopyLab2026!Secure}
+      - POSTGRES_DB=${DB_NAME:-shopy_db}
+    volumes:
+      - db_data:/var/lib/postgresql/data
+      - ../../Backend/src/db/schema.sql:/docker-entrypoint-initdb.d/01_schema.sql:ro
+      - ./init-db.sh:/docker-entrypoint-initdb.d/00_init.sh:ro
+      - ./seed.sql:/docker-entrypoint-initdb.d/02_seed.sql:ro
+    networks:
+      - lab-net
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${DB_USER:-shopy_user} -d ${DB_NAME:-shopy_db}"]
+      interval: 5s
+      timeout: 5s
+      retries: 5
