@@ -2,6 +2,7 @@
 
 import React, { createContext, useContext, useEffect, useState, useCallback } from "react";
 import { offlineStorage, storage } from "@/lib/storage/indexedDB";
+import { getApiUrl } from "@/lib/client/api";
 import { AuthContext as BaseAuthContext } from "@/context/AuthContext";
 
 export interface User {
@@ -18,11 +19,7 @@ interface AuthContextType {
   isOffline: boolean;
   lastOnlineCheck: number | null;
   login: (email: string, password: string) => Promise<{ success: boolean; user?: User; error?: string }>;
-  loginOtp: (email: string) => Promise<{ success: boolean; error?: string }>;
-  verifyLoginOtp: (email: string, otpCode: string) => Promise<{ success: boolean; user?: User; error?: string }>;
-  register: (name: string, email: string, password: string) => Promise<{ success: boolean; requiresOtp?: boolean; user?: User; error?: string }>;
-  verifyRegisterOtp: (email: string, otpCode: string) => Promise<{ success: boolean; user?: User; error?: string }>;
-  resendRegisterOtp: (email: string) => Promise<{ success: boolean; error?: string }>;
+  register: (name: string, email: string, password: string) => Promise<{ success: boolean; user?: User; error?: string }>;
   logout: () => Promise<void>;
   refreshUser: (force?: boolean) => Promise<void>;
   checkConnectivity: () => Promise<boolean>;
@@ -174,10 +171,11 @@ export function EnhancedAuthProvider({ children }: { children: React.ReactNode }
       const controller = new AbortController();
       const timeoutId = setTimeout(() => controller.abort(), 3000);
 
-      const response = await fetch("/api/v1/auth/me", {
+      const response = await fetch(getApiUrl("/api/v1/auth/me"), {
         method: "HEAD",
         signal: controller.signal,
         cache: "no-store",
+        credentials: "include",
       });
 
       clearTimeout(timeoutId);
@@ -299,11 +297,12 @@ export function EnhancedAuthProvider({ children }: { children: React.ReactNode }
         // stalled network can never hang session hydration.
         const controller = new AbortController();
         const timeoutId = setTimeout(() => controller.abort(), 10_000);
-        const res = await fetch("/api/v1/auth/me", {
+        const res = await fetch(getApiUrl("/api/v1/auth/me"), {
           headers: {
             "Cache-Control": "no-cache",
           },
           signal: controller.signal,
+          credentials: "include",
         });
         clearTimeout(timeoutId);
 
@@ -358,10 +357,11 @@ export function EnhancedAuthProvider({ children }: { children: React.ReactNode }
   // Login function
   const login = async (email: string, password: string) => {
     try {
-      const res = await fetch("/api/v1/auth/login", {
+      const res = await fetch(getApiUrl("/api/v1/auth/login"), {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ email, password }),
+        credentials: "include",
       });
 
       const data = await res.json();
@@ -390,19 +390,16 @@ export function EnhancedAuthProvider({ children }: { children: React.ReactNode }
 
   const register = async (name: string, email: string, password: string) => {
     try {
-      const res = await fetch("/api/v1/auth/register", {
+      const res = await fetch(getApiUrl("/api/v1/auth/register"), {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ name, email, password }),
+        credentials: "include",
       });
 
       const data = await res.json();
       if (!res.ok) {
         return { success: false, error: data.error || "Registration failed" };
-      }
-
-      if (data.requiresOtp) {
-        return { success: true, requiresOtp: true };
       }
 
       if (data.user) {
@@ -418,54 +415,6 @@ export function EnhancedAuthProvider({ children }: { children: React.ReactNode }
       }
 
       return { success: true, user: data.user };
-    } catch {
-      return { success: false, error: "Network error. Please try again." };
-    }
-  };
-
-  const verifyRegisterOtp = async (email: string, otpCode: string) => {
-    try {
-      const res = await fetch("/api/v1/auth/register", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ email, otpCode, action: "verify" }),
-      });
-
-      const data = await res.json();
-      if (!res.ok || !data.success) {
-        return { success: false, error: data.error || "Verification failed" };
-      }
-
-      lastVerifiedTimestamp = Date.now();
-      setUser(data.user);
-      offlineStorage.setUserId(data.user.id);
-
-      try {
-        document.cookie = "shopy_client_auth=1; path=/; max-age=2592000; SameSite=Lax";
-      } catch {}
-
-      await cacheUserData(data.user);
-
-      return { success: true, user: data.user };
-    } catch {
-      return { success: false, error: "Network error. Please try again." };
-    }
-  };
-
-  const resendRegisterOtp = async (email: string) => {
-    try {
-      const res = await fetch("/api/v1/auth/register", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ email, action: "resend" }),
-      });
-
-      const data = await res.json();
-      if (!res.ok) {
-        return { success: false, error: data.error || "Failed to resend code" };
-      }
-
-      return { success: true };
     } catch {
       return { success: false, error: "Network error. Please try again." };
     }
@@ -490,7 +439,7 @@ export function EnhancedAuthProvider({ children }: { children: React.ReactNode }
       }
 
       // Call server logout
-      await fetch("/api/v1/auth/logout", { method: "POST" });
+      await fetch(getApiUrl("/api/v1/auth/logout"), { method: "POST", credentials: "include" });
 
       // Redirect to home
       window.location.href = "/";
@@ -516,62 +465,13 @@ export function EnhancedAuthProvider({ children }: { children: React.ReactNode }
     return isOnline;
   }, [checkNetworkConnectivity]);
 
-  // Login OTP functions
-  const loginOtp = async (email: string) => {
-    try {
-      const res = await fetch("/api/v1/auth/login-otp", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ email }),
-      });
-      const data = await res.json();
-      if (!res.ok) {
-        return { success: false, error: data.error || "Failed to send login code" };
-      }
-      return { success: true };
-    } catch {
-      return { success: false, error: "Network error. Please try again." };
-    }
-  };
-
-  const verifyLoginOtp = async (email: string, otpCode: string) => {
-    try {
-      const res = await fetch("/api/v1/auth/verify-login-otp", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ email, otpCode }),
-      });
-      const data = await res.json();
-      if (!res.ok || !data.success) {
-        return { success: false, error: data.error || "Verification failed" };
-      }
-
-      lastVerifiedTimestamp = Date.now();
-      setUser(data.user);
-      offlineStorage.setUserId(data.user.id);
-
-      try {
-        document.cookie = "shopy_client_auth=1; path=/; max-age=2592000; SameSite=Lax";
-      } catch {}
-
-      await cacheUserData(data.user);
-      return { success: true, user: data.user };
-    } catch {
-      return { success: false, error: "Network error. Please try again." };
-    }
-  };
-
   const value: AuthContextType = {
     user,
     loading,
     isOffline,
     lastOnlineCheck,
     login,
-    loginOtp,
-    verifyLoginOtp,
     register,
-    verifyRegisterOtp,
-    resendRegisterOtp,
     logout,
     refreshUser,
     checkConnectivity,

@@ -10,16 +10,13 @@ import {
   Loader2,
   X,
   MapPin,
-  Truck,
   User,
   Phone,
   Mail,
   FileSpreadsheet,
   ChevronDown,
   FileText,
-  RefreshCw,
   Eye,
-  Send,
   Trash2,
   CreditCard,
   Building2,
@@ -29,7 +26,6 @@ import {
 import AdminHeader from "@/components/admin/AdminHeader";
 import OrderInvoicePrint, { PAPER_SIZES, getPaperSize, MM_TO_PX, PaperSizeId } from "@/components/admin/OrderInvoicePrint";
 import { formatPrice } from "@/lib/utils";
-import { TAX_RATES } from "@/lib/finance/rates";
 import { useToast } from "@/context/ToastContext";
 import { useAdminOrderNotification } from "@/context/AdminOrderNotificationContext";
 
@@ -72,33 +68,15 @@ function OrdersContent() {
   // must NOT flip it on, and [PRINT FINAL] from the panel prints directly.
   const [previewOpen, setPreviewOpen] = useState(false);
   const [updating, setUpdating] = useState(false);
-  const [syncingPostex, setSyncingPostex] = useState(false);
-  // Midnight auto-book toggle (store settings): when ON, the nightly cron
-  // books every VERIFIED, payment-eligible, un-booked order in PostEx.
-  const [midnightAutoBook, setMidnightAutoBook] = useState(false);
-  const [savingMidnightAutoBook, setSavingMidnightAutoBook] = useState(false);
   // Bank Transfer verification controls (approve / reject with reason).
   const [bankDecision, setBankDecision] = useState<"approve" | "reject" | null>(null);
   const [bankRejectReason, setBankRejectReason] = useState("");
   const [bankDecisionBusy, setBankDecisionBusy] = useState(false);
-  // Authoritative per-order financial breakdown (shared server-side math)
-  // for the open order panel. Fetched when an order is opened.
-  const [orderFinance, setOrderFinance] = useState<any>(null);
-  // The complete expected-settlement picture (delivery estimate vs actual
-  // PostEx charge, taxes, digital fee, expected net) — server-computed, the
-  // panel renders it verbatim. Bumped (financeNonce) after PostEx sync /
-  // booking so fresh actuals + the frozen estimate are picked up live.
-  const [orderSettlement, setOrderSettlement] = useState<any>(null);
-  const [financeNonce, setFinanceNonce] = useState(0);
   // Order deletion (type-to-confirm): the target order, what the admin has
   // typed so far, and whether the delete request is in flight.
   const [deleteTarget, setDeleteTarget] = useState<any>(null);
   const [deleteConfirmText, setDeleteConfirmText] = useState("");
   const [deletingOrder, setDeletingOrder] = useState(false);
-
-  // PostEx bookings in flight on THIS tab: the booking is fired at most
-  // once per order — re-opening or re-clicking Print never re-books.
-  const postexBookingInFlight = useRef<Set<string>>(new Set());
 
   // ─── Seen / unseen split ───────────────────────────────────────────────────
   // "Unseen" is PERSISTED per-order read state (admin_order_reads in
@@ -131,17 +109,6 @@ function OrdersContent() {
   const formatTime = (iso: string) =>
     new Date(iso).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
 
-  /** Paise-accurate PKR formatting for the financial sections
-   *  (Rs. 1,234.56). The store-wide formatPrice rounds to whole rupees,
-   *  which would misstate courier rates / tax / fee figures. */
-  const fmtRs = (v: number | null | undefined): string =>
-    v === null || v === undefined
-      ? "—"
-      : `Rs. ${new Intl.NumberFormat("en-PK", {
-          minimumFractionDigits: 2,
-          maximumFractionDigits: 2,
-        }).format(v)}`;
-
   const handlePaperSizeChange = (id: PaperSizeId) => {
     setPaperSize(id);
     try {
@@ -167,7 +134,6 @@ function OrdersContent() {
 
   // Shared browser-print trigger: document.title = order number so "Save
   // as PDF" suggests a clean filename; state cleaned up on afterprint.
-  // Purely local — it never waits on PostEx, Google Sheets or the cron.
   const triggerBrowserPrint = (orderNumber: string) => {
     const originalTitle = document.title;
     document.title = orderNumber;
@@ -205,49 +171,6 @@ function OrdersContent() {
   };
 
   /**
-   * Book the order in PostEx — fired from the [Print] row action, in the
-   * BACKGROUND. The panel opens instantly from already-loaded order data
-   * and never blocks on PostEx:
-   *  - already has a tracking number → ZERO requests (never re-booked)
-   *  - booking already in flight on this tab → skipped
-   *  - server side is idempotent + row-locked, so multiple tabs, refreshes
-   *    or retries can each produce at most ONE shipment.
-   */
-  const bookPostEx = async (ord: any) => {
-    if (!ord?.id || ord.postexTrackingNumber) return;
-    if (postexBookingInFlight.current.has(ord.id)) return;
-    postexBookingInFlight.current.add(ord.id);
-    try {
-      const res = await fetch(`/api/admin/orders/${ord.id}/postex`, { method: "POST" });
-      const data = await res.json().catch(() => ({}));
-      if (res.ok && data.order) {
-        mergeOrderIntoState(data.order);
-        if (!data.alreadyBooked) {
-          showToast(`PostEx booked: ${data.order.postexTrackingNumber || "shipment created"}`, "success");
-          // The booking just FROZE this order's delivery estimate on the
-          // server — refresh the open panel's financials if it's the same
-          // order so the estimate source flips live → persisted.
-          if (selectedOrder?.id === ord.id) setFinanceNonce((n) => n + 1);
-        } else if (selectedOrder?.id === ord.id) {
-          setFinanceNonce((n) => n + 1);
-        }
-      } else if (res.status === 503) {
-        showToast(data.error || "PostEx is not configured yet — order stays 'Not booked'.", "info");
-      } else if (res.status === 409 && data.blocked) {
-        // Eligibility block (VERIFYING / unverified payment) — surface the reason.
-        showToast(data.error || "This order isn't eligible for PostEx booking yet.", "info");
-      } else if (res.status !== 409) {
-        showToast(data.error || "PostEx booking failed — order stays 'Not booked'.", "error");
-      }
-      // Plain 409 (another tab is booking it right now) is silent by design.
-    } catch {
-      // A network failure must never block the preview; order stays "Not booked".
-    } finally {
-      postexBookingInFlight.current.delete(ord.id);
-    }
-  };
-
-  /**
    * Bank Transfer verification decision (admin-only): APPROVE marks the
    * payment PAID (the existing admin-allowed channel for bank) and triggers
    * the downstream dispatch; REJECT keeps it PENDING_VERIFICATION and
@@ -273,8 +196,6 @@ function OrdersContent() {
       const data = await res.json().catch(() => ({}));
       if (res.ok && data.success) {
         mergeOrderIntoState(data.order);
-        // Fresh financials (rates / actuals may have changed with the state).
-        setFinanceNonce((n) => n + 1);
         setBankDecision(null);
         setBankRejectReason("");
         showToast(
@@ -385,114 +306,9 @@ function OrdersContent() {
     }
   };
 
-  const handleSyncPostex = async () => {
-    if (syncingPostex) return;
-    setSyncingPostex(true);
-    try {
-      const res = await fetch("/api/admin/orders/postex-sync", { method: "POST" });
-      const data = await res.json().catch(() => ({}));
-      if (res.ok && data.success) {
-        if (data.skippedReason) {
-          showToast(data.skippedReason, "info");
-        } else {
-          const { processed = 0, changed = 0, settled = 0, errors = 0 } = data;
-          let msg = `PostEx sync: ${processed} checked, ${changed} updated`;
-          if (settled > 0) msg += `, ${settled} settled`;
-          if (errors > 0) msg += `, ${errors} failed`;
-          showToast(msg, changed > 0 || settled > 0 ? "success" : "info");
-        }
-        // A sync may have pulled in ACTUAL PostEx charges / settlement
-        // state for the open order — refresh its financial breakdown so
-        // "actual vs estimated" shows the freshest courier-reported
-        // numbers without re-opening the panel.
-        if (selectedOrder?.id) setFinanceNonce((n) => n + 1);
-        fetchOrders();
-      } else if (res.status === 409) {
-        showToast("A PostEx sync is already in progress. Please wait a moment.", "info");
-      } else if (res.status === 403) {
-        showToast("Unauthorized: Admin privileges required.", "error");
-      } else {
-        showToast(data.error || "Failed to update PostEx orders.", "error");
-      }
-    } catch {
-      showToast("Network error while updating PostEx orders.", "error");
-    } finally {
-      setSyncingPostex(false);
-    }
-  };
-
-  // Load the authoritative financial breakdown for the open order panel.
-  // `financeNonce` forces a re-fetch when the order's PostEx state changes
-  // under an open panel (a sync just reported actual charges, or a Push
-  // just froze the delivery estimate).
-  useEffect(() => {
-    if (!selectedOrder?.id) {
-      setOrderFinance(null);
-      setOrderSettlement(null);
-      return;
-    }
-    let cancelled = false;
-    setOrderFinance(null);
-    setOrderSettlement(null);
-    fetch(`/api/admin/orders/${selectedOrder.id}/finance`)
-      .then((r) => (r.ok ? r.json() : null))
-      .then((data) => {
-        if (cancelled || !data?.finance) return;
-        setOrderFinance(data.finance);
-        setOrderSettlement(data.settlement || null);
-      })
-      .catch(() => {});
-    return () => {
-      cancelled = true;
-    };
-  }, [selectedOrder?.id, financeNonce]);
-
   useEffect(() => {
     fetchOrders();
   }, [statusFilter]);
-
-  // Load the midnight auto-book setting (toggle initial state on mount).
-  useEffect(() => {
-    let cancelled = false;
-    fetch("/api/admin/settings")
-      .then((r) => (r.ok ? r.json() : null))
-      .then((data) => {
-        if (!cancelled && data?.settings) {
-          setMidnightAutoBook(Boolean(data.settings.postexMidnightAutoBook));
-        }
-      })
-      .catch(() => {});
-    return () => {
-      cancelled = true;
-    };
-  }, []);
-
-  // Persist the midnight auto-book toggle to store settings (optimistic,
-  // rolls back on failure). Drives the nightly Vercel cron only.
-  const handleToggleMidnightAutoBook = async (next: boolean) => {
-    const prev = midnightAutoBook;
-    setMidnightAutoBook(next);
-    setSavingMidnightAutoBook(true);
-    try {
-      const res = await fetch("/api/admin/settings", {
-        method: "PATCH",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ postexMidnightAutoBook: next }),
-      });
-      if (!res.ok) throw new Error("update failed");
-      showToast(
-        next
-          ? "Midnight auto-book ON: verified orders will be pushed to PostEx every night."
-          : "Midnight auto-book OFF: no orders will be pushed automatically.",
-        "success"
-      );
-    } catch {
-      setMidnightAutoBook(prev);
-      showToast("Could not update the midnight auto-book setting.", "error");
-    } finally {
-      setSavingMidnightAutoBook(false);
-    }
-  };
 
   const handleSearchSubmit = (e: React.FormEvent) => {
     e.preventDefault();
@@ -611,10 +427,7 @@ function OrdersContent() {
       </td>
       <td className="px-2.5 py-2 text-right whitespace-nowrap">
         <div className="inline-flex items-center justify-end gap-1 flex-nowrap">
-          {/* [View] opens the existing order side panel (order preview). It
-              does NOT book PostEx — booking is the explicit [Push] action
-              inside the panel, so opening an order never creates a
-              shipment. [Delete] opens the type-to-confirm modal. */}
+          {/* View opens the order panel; Delete opens the type-to-confirm modal. */}
           <button
             onClick={() => {
               setSelectedOrder(ord);
@@ -798,43 +611,6 @@ function OrdersContent() {
               </button>
             </form>
 
-            {/* Manual PostEx Actions: sync + auto-book eligible orders */}
-            <div className="flex items-center gap-2 self-start sm:self-auto">
-              {/* Midnight auto-book toggle: when ON, the nightly cron books
-                  every VERIFIED, payment-eligible, un-booked order in PostEx. */}
-              <button
-                type="button"
-                role="switch"
-                aria-checked={midnightAutoBook}
-                onClick={() => handleToggleMidnightAutoBook(!midnightAutoBook)}
-                disabled={savingMidnightAutoBook}
-                title="When ON, every night at midnight all VERIFIED, payment-eligible, un-booked orders are automatically pushed to PostEx"
-                className="inline-flex items-center justify-center gap-2 bg-[#E8E8E8] hover:bg-[#BBBFCA]/40 border border-[#BBBFCA] text-[#495464] px-3 py-2 text-xs uppercase tracking-wider font-medium transition-colors disabled:opacity-50 whitespace-nowrap shadow-2xs h-[34px]"
-              >
-                <span
-                  className={`relative inline-flex items-center w-9 h-5 rounded-full transition-colors ${
-                    midnightAutoBook ? "bg-[#16A34A]" : "bg-[#BBBFCA]"
-                  }`}
-                >
-                  <span
-                    className={`absolute h-4 w-4 rounded-full bg-white shadow transition-all ${
-                      midnightAutoBook ? "left-[18px]" : "left-0.5"
-                    }`}
-                  />
-                </span>
-                <span>Midnight Auto-Book</span>
-              </button>
-              <button
-                type="button"
-                onClick={handleSyncPostex}
-                disabled={syncingPostex}
-                title="Synchronize tracking, status, and COD settlement for active orders"
-                className="inline-flex items-center justify-center gap-2 bg-[#E8E8E8] hover:bg-[#BBBFCA]/40 border border-[#BBBFCA] text-[#495464] px-4 py-2 text-xs uppercase tracking-wider font-medium transition-colors disabled:opacity-50 whitespace-nowrap shadow-2xs h-[34px]"
-              >
-                <RefreshCw className={`w-3.5 h-3.5 ${syncingPostex ? "animate-spin text-[#495464]" : "text-[#495464]/70"}`} />
-                <span>{syncingPostex ? "Updating Info..." : "Update Info"}</span>
-              </button>
-            </div>
           </div>
         </div>
 
@@ -936,34 +712,6 @@ function OrdersContent() {
                     <Printer className="w-3 h-3 flex-shrink-0" />
                     <span>Print</span>
                   </button>
-                  {/* Header [Push] — manually send this order to PostEx
-                      (server-side idempotent: already-booked orders never
-                      re-book; a second click is a silent no-op). */}
-                  <button
-                    onClick={() => bookPostEx(selectedOrder)}
-                    className="inline-flex items-center justify-center gap-1 border border-[#495464] text-[#495464] px-2.5 sm:px-3 py-1.5 text-[11px] sm:text-xs uppercase tracking-normal sm:tracking-wider font-medium hover:bg-[#495464] hover:text-[#F4F4F2] transition-colors whitespace-nowrap"
-                  >
-                    <Send className="w-3 h-3 flex-shrink-0" />
-                    <span>Push</span>
-                  </button>
-                  {/* Header [PostEx Slip] — the official PostEx airway-bill
-                      PDF, only available once the order is booked. This is
-                      PostEx's own tracking document (guide 3.10). */}
-                  {selectedOrder.postexTrackingNumber ? (
-                    <button
-                      onClick={() =>
-                        window.open(
-                          `/api/admin/orders/${selectedOrder.id}/postex/airway-bill`,
-                          "_blank"
-                        )
-                      }
-                      title="Open the PostEx-generated airway bill / tracking slip (PDF)"
-                      className="inline-flex items-center justify-center gap-1 bg-[#495464] text-[#F4F4F2] px-2.5 sm:px-3 py-1.5 text-[11px] sm:text-xs uppercase tracking-normal sm:tracking-wider font-medium hover:bg-[#363E4B] transition-colors whitespace-nowrap"
-                    >
-                      <FileText className="w-3 h-3 flex-shrink-0" />
-                      <span>PostEx Slip</span>
-                    </button>
-                  ) : null}
                   <button
                     onClick={() => setSelectedOrder(null)}
                     className="p-1 text-[#495464] hover:opacity-70"
@@ -1023,13 +771,7 @@ function OrdersContent() {
                   Ordered Pieces ({(selectedOrder.items || []).length})
                 </h4>
                 <div className="divide-y divide-[#BBBFCA]/20 border-y border-[#BBBFCA]/30">
-                  {(selectedOrder.items || []).map((item: any, idx: number) => {
-                    // Server-computed per-item settlement data (weight
-                    // snapshot + prorated taxes), matched by item id so the
-                    // panel never re-derives money on the client.
-                    const si: any = (orderSettlement?.items || []).find((s: any) => s.id === item.id);
-                    const showTaxes = si && (Number(si.incomeTax) > 0 || Number(si.salesTax) > 0);
-                    return (
+                  {(selectedOrder.items || []).map((item: any, idx: number) => (
                       <div key={idx} className="py-2 flex items-center justify-between gap-3">
                         <div className="flex items-center gap-2.5">
                           <div className="relative w-10 h-12 bg-[#E8E8E8] flex-shrink-0 overflow-hidden">
@@ -1052,37 +794,13 @@ function OrdersContent() {
                             <p className="text-[10px] text-[#495464]/60">
                               Qty: {item.quantity || 1} • Size: {item.size || "Standard"} • Color: {item.color || "Default"}
                             </p>
-                            {/* Product weight + individual taxes (Section A) */}
-                            <p className="text-[10px] text-[#495464]/70">
-                              {si?.missingWeight ? (
-                                <span className="text-amber-700 font-medium">⚠ No weight set for this product</span>
-                              ) : (
-                                <>
-                                  Unit weight:{" "}
-                                  <span className="font-mono">{si ? `${si.unitWeightKg} kg` : "—"}</span>
-                                  {" • "}
-                                  Line weight:{" "}
-                                  <span className="font-mono">{si ? `${si.lineWeightKg} kg` : "—"}</span>
-                                </>
-                              )}
-                            </p>
-                            {showTaxes && (
-                              <p className="text-[10px] text-[#495464]/60">
-                                Income tax <span className="font-mono">{fmtRs(si.incomeTax)}</span>
-                                {" • "}Sales tax <span className="font-mono">{fmtRs(si.salesTax)}</span>
-                                <span className="text-[#495464]/40">
-                                  {" "}(on {fmtRs(si.taxBase)})
-                                </span>
-                              </p>
-                            )}
                           </div>
                         </div>
                         <span className="text-xs font-semibold text-[#495464]">
                           {formatPrice((item.price || 0) * (item.quantity || 1))}
                         </span>
                       </div>
-                    );
-                  })}
+                  ))}
                 </div>
               </div>
 
@@ -1106,288 +824,6 @@ function OrdersContent() {
                   <span>Total Amount</span>
                   <span>{formatPrice(selectedOrder.total || 0)}</span>
                 </div>
-              </div>
-
-              {/* ── Settlement & Costs — the complete expected financial
-                  picture for this order. Every number is computed SERVER-SIDE
-                  (lib/finance/settlement.ts + /finance endpoint) and rendered
-                  verbatim: PostEx delivery estimate vs actual courier charge,
-                  income/sales tax on the discounted product value, the 1%
-                  digital payment fee (never on COD), expected total and the
-                  expected net amount SHOPY retains. Warnings (undetermined
-                  zone, missing product weights, pending actuals) are always
-                  visible — nothing is silently assumed. ── */}
-              <div className="bg-[#E8E8E8]/50 border border-[#BBBFCA]/30 p-4 space-y-3 text-xs tracking-wider">
-                <div className="flex items-center justify-between border-b border-[#BBBFCA]/30 pb-2">
-                  <h4 className="text-[11px] uppercase tracking-widest font-semibold text-[#495464] flex items-center gap-1.5">
-                    <FileSpreadsheet className="w-3.5 h-3.5 text-[#495464]/70" />
-                    Settlement &amp; Costs
-                  </h4>
-                  {orderSettlement?.summary?.deliveryBasis === "actual" ? (
-                    <span className="text-[9px] uppercase tracking-wider font-semibold px-1.5 py-0.5 bg-emerald-100 text-emerald-800 border border-emerald-300">
-                      Actual Courier Charge
-                    </span>
-                  ) : selectedOrder.postexTrackingNumber ? (
-                    <span className="text-[9px] uppercase tracking-wider font-semibold px-1.5 py-0.5 bg-amber-100 text-amber-800 border border-amber-300">
-                      Estimate — Actuals Pending
-                    </span>
-                  ) : (
-                    <span className="text-[9px] uppercase tracking-wider font-semibold px-1.5 py-0.5 bg-[#E8E8E8] text-[#495464]/70 border border-[#BBBFCA]">
-                      Estimate
-                    </span>
-                  )}
-                </div>
-
-                {!orderSettlement ? (
-                  <p className="text-[#495464]/60">Loading settlement…</p>
-                ) : (
-                  <>
-                    {/* Visible warnings — undetermined zone / missing weights /
-                        pending actuals (never a silent assumption) */}
-                    {orderSettlement.warnings?.length > 0 && (
-                      <div className="space-y-1">
-                        {orderSettlement.warnings.map((w: string, i: number) => (
-                          <p key={i} className="text-[10px] text-amber-800 bg-amber-50 border border-amber-200 px-2 py-1.5 leading-snug">
-                            ⚠ {w}
-                          </p>
-                        ))}
-                      </div>
-                    )}
-
-                    {/* B. Delivery calculation — the actual math, not just a total */}
-                    <div className="space-y-1">
-                      <span className="text-[10px] uppercase tracking-widest font-semibold text-[#495464]/60 block mb-1">
-                        Delivery (PostEx)
-                      </span>
-                      <div className="grid grid-cols-2 gap-x-4 gap-y-1 text-[#495464]/80">
-                        <div>
-                          Customer city:{" "}
-                          <b className="text-[#495464]">{selectedOrder.shippingAddress?.city || "—"}</b>
-                        </div>
-                        <div>
-                          Customer province:{" "}
-                          <b className="text-[#495464]">{selectedOrder.shippingAddress?.province || "—"}</b>
-                        </div>
-                        <div>
-                          Detected zone:{" "}
-                          <b className={orderSettlement.delivery.zone === "UNKNOWN" ? "text-amber-700" : "text-[#495464]"}>
-                            {orderSettlement.delivery.zoneLabel}
-                          </b>
-                        </div>
-                        <div>
-                          Shipment weight:{" "}
-                          <b className="text-[#495464] font-mono">{orderSettlement.delivery.weightKg} kg</b>
-                        </div>
-                      </div>
-                      <div className="flex justify-between text-[#495464]/80">
-                        <span>Applicable slab — {orderSettlement.delivery.slabLabel}</span>
-                        <span className="font-mono font-medium text-[#495464]">
-                          base {fmtRs(orderSettlement.delivery.baseRate)}
-                        </span>
-                      </div>
-                      {orderSettlement.delivery.additionalUnits > 0 && (
-                        <div className="flex justify-between text-[#495464]/80">
-                          <span>
-                            Additional kg — {orderSettlement.delivery.additionalUnits} ×{" "}
-                            {formatPrice(
-                              orderSettlement.delivery.additionalCharge /
-                                Math.max(1, orderSettlement.delivery.additionalUnits)
-                            )}
-                          </span>
-                          <span className="font-mono font-medium text-[#495464]">
-                            {fmtRs(orderSettlement.delivery.additionalCharge)}
-                          </span>
-                        </div>
-                      )}
-                      <div className="flex justify-between text-[#495464] border-t border-[#BBBFCA]/15 pt-1">
-                        <span className="font-medium">
-                          Estimated PostEx delivery{" "}
-                          <span className="text-[9px] text-[#495464]/50 uppercase">
-                            ({orderSettlement.delivery.source === "persisted" ? "frozen at booking" : "live estimate"})
-                          </span>
-                        </span>
-                        <span className="font-mono font-semibold">{fmtRs(orderSettlement.delivery.estimate)}</span>
-                      </div>
-                      {orderSettlement.delivery.actual ? (
-                        <>
-                          <div className="flex justify-between text-emerald-700">
-                            <span className="font-medium">
-                              Actual PostEx charge{" "}
-                              <span className="text-[9px] uppercase">
-                                ({orderSettlement.delivery.actual.captureSource === "booking_response"
-                                  ? "reported at booking"
-                                  : "reported by PostEx sync"})
-                              </span>
-                            </span>
-                            <span className="font-mono font-semibold">
-                              {fmtRs(orderSettlement.delivery.actual.fee)}
-                            </span>
-                          </div>
-                          {orderSettlement.delivery.difference !== undefined && (
-                            <div className="flex justify-between text-[#495464]/80">
-                              <span>Estimate vs actual difference</span>
-                              <span
-                                className={`font-mono font-medium ${
-                                  orderSettlement.delivery.difference > 0
-                                    ? "text-rose-700"
-                                    : orderSettlement.delivery.difference < 0
-                                    ? "text-emerald-700"
-                                    : ""
-                                }`}
-                              >
-                                {orderSettlement.delivery.difference > 0 ? "+" : orderSettlement.delivery.difference < 0 ? "−" : "±"}
-                                {fmtRs(Math.abs(orderSettlement.delivery.difference))}
-                              </span>
-                            </div>
-                          )}
-                        </>
-                      ) : selectedOrder.postexTrackingNumber ? (
-                        <p className="text-[10px] text-amber-700/90">
-                          Actual courier charge not yet reported by PostEx — the estimate stands; net uses the
-                          estimate until the courier bills.
-                        </p>
-                      ) : null}
-                    </div>
-
-                    <div className="border-t border-[#BBBFCA]/20" />
-
-                    {/* C. Taxes & payment fees (on the discounted product value) */}
-                    <div className="space-y-1">
-                      <span className="text-[10px] uppercase tracking-widest font-semibold text-[#495464]/60 block mb-1">
-                        Taxes &amp; Payment Fees
-                      </span>
-                      <div className="flex justify-between text-[#495464]/80">
-                        <span>Product subtotal</span>
-                        <span className="font-mono">{fmtRs(orderSettlement.summary.productRevenue)}</span>
-                      </div>
-                      {(orderSettlement.summary.discount || 0) > 0 && (
-                        <div className="flex justify-between text-[#495464]/80">
-                          <span>Discount (reduces the taxable base)</span>
-                          <span className="font-mono text-emerald-800">
-                            -{fmtRs(orderSettlement.summary.discount)}
-                          </span>
-                        </div>
-                      )}
-                      <div className="flex justify-between text-[#495464]/80">
-                        <span>Taxable product value</span>
-                        <span className="font-mono">{fmtRs(orderSettlement.taxes.taxableBase)}</span>
-                      </div>
-                      <div className="flex justify-between text-[#495464]/80">
-                        <span>Income tax ({orderSettlement.taxes.incomePct}%)</span>
-                        <span className="font-mono text-amber-700">
-                          -{fmtRs(orderSettlement.summary.incomeTax)}
-                        </span>
-                      </div>
-                      <div className="flex justify-between text-[#495464]/80">
-                        <span>Sales tax ({orderSettlement.taxes.salesPct}%)</span>
-                        <span className="font-mono text-amber-700">
-                          -{fmtRs(orderSettlement.summary.salesTax)}
-                        </span>
-                      </div>
-                      <div className="flex justify-between text-[#495464]/80 border-t border-[#BBBFCA]/15 pt-1">
-                        <span>Total tax</span>
-                        <span className="font-mono font-semibold text-amber-700">
-                          -{fmtRs(orderSettlement.summary.totalTax)}
-                        </span>
-                      </div>
-                      {orderSettlement.digitalFee.applies ? (
-                        <div className="flex justify-between text-[#495464]/80">
-                          <span>
-                            Digital payment fee ({orderSettlement.digitalFee.pct}%){" "}
-                            <span className="text-[9px] text-[#495464]/50 uppercase">
-                              on bank / Raast — {fmtRs(orderSettlement.digitalFee.base)}
-                            </span>
-                          </span>
-                          <span className="font-mono text-rose-700">
-                            -{fmtRs(orderSettlement.summary.digitalFee)}
-                          </span>
-                        </div>
-                      ) : (
-                        <div className="flex justify-between text-[#495464]/60">
-                          <span>Digital payment fee</span>
-                          <span className="font-mono">
-                            {orderSettlement.method === "bank"
-                              ? "Not applied — no gateway fee (Bank / Raast)"
-                              : "Not applied (COD)"}
-                          </span>
-                        </div>
-                      )}
-                      <div className="flex justify-between text-[#495464]/80">
-                        <span>
-                          Delivery charge used in net{" "}
-                          <span className="text-[9px] text-[#495464]/50 uppercase">
-                            ({orderSettlement.summary.deliveryBasis})
-                          </span>
-                        </span>
-                        <span className="font-mono text-rose-700">
-                          -{fmtRs(orderSettlement.summary.deliveryUsed)}
-                        </span>
-                      </div>
-                    </div>
-
-                    <div className="border-t border-[#BBBFCA]/20" />
-
-                    {/* D. Expected financial summary */}
-                    <div className="space-y-1">
-                      <span className="text-[10px] uppercase tracking-widest font-semibold text-[#495464]/60 block mb-1">
-                        Expected Settlement
-                      </span>
-                      <div className="flex justify-between text-[#495464]/80">
-                        <span>Product Revenue</span>
-                        <span className="font-mono">{fmtRs(orderSettlement.summary.productRevenue)}</span>
-                      </div>
-                      {(orderSettlement.summary.discount || 0) > 0 && (
-                        <div className="flex justify-between text-[#495464]/80">
-                          <span>Discount</span>
-                          <span className="font-mono text-emerald-800">-{fmtRs(orderSettlement.summary.discount)}</span>
-                        </div>
-                      )}
-                      <div className="flex justify-between text-[#495464]/80">
-                        <span>Income Tax</span>
-                        <span className="font-mono text-amber-700">-{fmtRs(orderSettlement.summary.incomeTax)}</span>
-                      </div>
-                      <div className="flex justify-between text-[#495464]/80">
-                        <span>Sales Tax</span>
-                        <span className="font-mono text-amber-700">-{fmtRs(orderSettlement.summary.salesTax)}</span>
-                      </div>
-                      <div className="flex justify-between text-[#495464]/80">
-                        <span>Digital Payment Fee</span>
-                        <span className="font-mono text-rose-700">-{fmtRs(orderSettlement.summary.digitalFee)}</span>
-                      </div>
-                      <div className="flex justify-between text-[#495464]/80">
-                        <span>Estimated PostEx Delivery</span>
-                        <span className="font-mono text-rose-700">
-                          -{fmtRs(orderSettlement.summary.estimatedDelivery)}
-                        </span>
-                      </div>
-                      {orderSettlement.summary.actualDelivery !== undefined && (
-                        <div className="flex justify-between text-[#495464]/80">
-                          <span>Actual PostEx Delivery (reported)</span>
-                          <span className="font-mono text-rose-700">
-                            -{fmtRs(orderSettlement.summary.actualDelivery)}
-                          </span>
-                        </div>
-                      )}
-                      <div className="flex justify-between text-[#495464]/80">
-                        <span>Expected Total (customer pays)</span>
-                        <span className="font-mono font-medium text-[#495464]">
-                          {fmtRs(orderSettlement.summary.expectedTotal)}
-                        </span>
-                      </div>
-                      <div className="flex justify-between items-center pt-1.5 border-t border-[#BBBFCA]/30">
-                        <span className="font-serif text-sm font-semibold text-[#495464]">Expected Net Amount</span>
-                        <span className="font-serif text-base font-semibold text-emerald-700">
-                          {fmtRs(orderSettlement.summary.expectedNet)}
-                        </span>
-                      </div>
-                      <p className="text-[10px] text-[#495464]/50 leading-snug">
-                        Expected Net = Expected Total − Income Tax − Sales Tax − Digital Fee − Delivery (actual when
-                        PostEx has billed it, otherwise the {orderSettlement.summary.deliveryBasis}). Refunds, when
-                        issued, reduce the retained amount separately.
-                      </p>
-                    </div>
-                  </>
-                )}
               </div>
 
               {/* ── Bank Transfer Verification (admin-only approve/reject) ──
@@ -1531,236 +967,6 @@ function OrdersContent() {
                 );
               })()}
 
-              {/* COD Financial Statement — itemised breakdown when the order is COD
-                  and has a PostEx tracking number.  Shows real provider data only;
-                  absent fields render as "Pending" or "—" and a provisional badge
-                  warns the admin that reconciliation is incomplete. */}
-              {selectedOrder.paymentMethod === "cod" && (
-                <div className="bg-[#E8E8E8]/50 border border-[#BBBFCA]/30 p-4 space-y-3 text-xs tracking-wider">
-                  <div className="flex items-center justify-between border-b border-[#BBBFCA]/30 pb-2">
-                    <h4 className="text-[11px] uppercase tracking-widest font-semibold text-[#495464] flex items-center gap-1.5">
-                      <FileSpreadsheet className="w-3.5 h-3.5 text-[#495464]/70" />
-                      COD Financial Statement
-                    </h4>
-                    {orderFinance?.provisional ? (
-                      <span className="text-[9px] uppercase tracking-wider font-semibold px-1.5 py-0.5 bg-amber-100 text-amber-800 border border-amber-300">
-                        Pending Reconciliation
-                      </span>
-                    ) : orderFinance?.settlementPending ? (
-                      <span className="text-[9px] uppercase tracking-wider font-semibold px-1.5 py-0.5 bg-blue-100 text-blue-800 border border-blue-300">
-                        Awaiting Settlement
-                      </span>
-                    ) : null}
-                  </div>
-
-                  {!orderFinance ? (
-                    <p className="text-[#495464]/60">Loading financials…</p>
-                  ) : (
-                    <div className="space-y-1.5">
-                      {/* Order fundamentals */}
-                      <div className="flex justify-between text-[#495464]/80">
-                        <span>Original Order Total</span>
-                        <span className="font-mono font-medium text-[#495464]">{formatPrice(orderFinance.originalAmount)}</span>
-                      </div>
-                      {(orderFinance as any).discount !== undefined && (
-                        <div className="flex justify-between text-[#495464]/80">
-                          <span>Discount</span>
-                          <span className="font-mono font-medium text-[#495464]">-{formatPrice((orderFinance as any).discount || 0)}</span>
-                        </div>
-                      )}
-                      {(orderFinance as any).shipping !== undefined && (
-                        <div className="flex justify-between text-[#495464]/80">
-                          <span>Shipping Charged to Customer</span>
-                          <span className="font-mono font-medium text-[#495464]">{formatPrice((orderFinance as any).shipping || 0)}</span>
-                        </div>
-                      )}
-
-                      <div className="border-t border-[#BBBFCA]/20 my-1" />
-
-                      {/* COD settlement header */}
-                      <div className="flex items-center justify-between">
-                        <span className="text-[#495464]/80 font-medium">Gross COD Collected</span>
-                        {typeof (orderFinance as any).grossCodCollected === "number" ? (
-                          <span className="font-mono font-semibold text-[#495464]">{formatPrice((orderFinance as any).grossCodCollected)}</span>
-                        ) : (
-                          <span className="font-mono text-amber-700">{String((orderFinance as any).grossCodCollected)}</span>
-                        )}
-                      </div>
-                      {(orderFinance as any).settlementDate && (
-                        <div className="flex justify-between text-[#495464]/70">
-                          <span>Settlement Date</span>
-                          <span className="font-mono">{String((orderFinance as any).settlementDate)}</span>
-                        </div>
-                      )}
-                      {(orderFinance as any).cprNumbers?.length > 0 && (
-                        <div className="flex justify-between text-[#495464]/70">
-                          <span>CPR Reference(s)</span>
-                          <span className="font-mono text-[#495464]">{(orderFinance as any).cprNumbers.join(" / ")}</span>
-                        </div>
-                      )}
-
-                      <div className="border-t border-[#BBBFCA]/20 my-1" />
-
-                      {/* Deductions — PostEx-confirmed fees */}
-                      <div className="space-y-1">
-                        <span className="text-[10px] uppercase tracking-widest font-semibold text-[#495464]/60 block mb-1">PostEx Deductions</span>
-                        <div className="flex justify-between text-[#495464]/80">
-                          <span>Delivery Fee</span>
-                          <span className="font-mono font-medium text-rose-700">
-                            {typeof orderFinance.deliveryFee === "number"
-                              ? `-${formatPrice(orderFinance.deliveryFee)}`
-                              : orderFinance.deliveryFee}
-                          </span>
-                        </div>
-                        <div className="flex justify-between text-[#495464]/80">
-                          <span>Courier Service Tax (CST)</span>
-                          <span className="font-mono font-medium text-rose-700">
-                            {typeof orderFinance.courierServiceTax === "number"
-                              ? `-${formatPrice(orderFinance.courierServiceTax)}`
-                              : orderFinance.courierServiceTax}
-                          </span>
-                        </div>
-                        <div className="flex justify-between text-[#495464]/80">
-                          <span>Reversal / Return Fee</span>
-                          <span className="font-mono font-medium text-rose-700">
-                            {typeof orderFinance.reversalFee === "number"
-                              ? `-${formatPrice(orderFinance.reversalFee)}`
-                              : orderFinance.reversalFee}
-                          </span>
-                        </div>
-                        <div className="flex justify-between text-[#495464]/80">
-                          <span>Reversal Tax</span>
-                          <span className="font-mono font-medium text-rose-700">
-                            {typeof orderFinance.reversalTax === "number"
-                              ? `-${formatPrice(orderFinance.reversalTax)}`
-                              : orderFinance.reversalTax}
-                          </span>
-                        </div>
-                        <div className="flex justify-between text-[#495464]/80 border-t border-[#BBBFCA]/15 pt-1 mt-1">
-                          <span>Total PostEx Deductions</span>
-                          <span className="font-mono font-semibold text-rose-700">-{formatPrice(orderFinance.totalDeductions)}</span>
-                        </div>
-                      </div>
-
-                      {/* Estimated tax withholdings (central TAX_RATES, calculated on
-                          the discounted taxable product value — never applied twice) */}
-                      <div className="space-y-1">
-                        <span className="text-[10px] uppercase tracking-widest font-semibold text-[#495464]/60 block mb-1">Estimated Tax Withholding (Calculated)</span>
-                        <div className="flex justify-between text-[#495464]/80">
-                          <span>Income-Tax Withholding ({Math.round(TAX_RATES.income * 100)}%)</span>
-                          <span className="font-mono font-medium text-amber-700">
-                            {typeof orderFinance.incomeTaxWithholding === "number"
-                              ? `-${formatPrice(orderFinance.incomeTaxWithholding)}`
-                              : orderFinance.incomeTaxWithholding}
-                          </span>
-                        </div>
-                        <div className="flex justify-between text-[#495464]/80">
-                          <span>Sales-Tax Withholding ({Math.round(TAX_RATES.sales * 100)}%)</span>
-                          <span className="font-mono font-medium text-amber-700">
-                            {typeof orderFinance.salesTaxWithholding === "number"
-                              ? `-${formatPrice(orderFinance.salesTaxWithholding)}`
-                              : orderFinance.salesTaxWithholding}
-                          </span>
-                        </div>
-                        <div className="flex justify-between text-[#495464]/80 border-t border-[#BBBFCA]/15 pt-1 mt-1">
-                          <span>Total Estimated Tax</span>
-                          <span className="font-mono font-semibold text-amber-700">-{formatPrice(orderFinance.totalTaxWithholding)}</span>
-                        </div>
-                      </div>
-
-                      <div className="border-t border-[#BBBFCA]/20 my-1" />
-
-                      {/* Totals */}
-                      <div className="flex justify-between text-[#495464]/80">
-                        <span>Total PostEx Deductions</span>
-                        <span className="font-mono font-semibold text-rose-700">-{formatPrice(orderFinance.totalDeductions)}</span>
-                      </div>
-                      <div className="flex justify-between text-[#495464]/80">
-                        <span>Total Estimated Tax Withholding</span>
-                        <span className="font-mono font-semibold text-amber-700">-{formatPrice(orderFinance.totalTaxWithholding)}</span>
-                      </div>
-                      <div className="flex justify-between pt-1 border-t border-[#BBBFCA]/30">
-                        <span className="font-serif text-sm font-semibold text-[#495464]">
-                          {typeof orderFinance.estimatedNet === "number" ? "Estimated Net After All Deductions" : "Net Settlement (Pending)"}
-                        </span>
-                        {typeof orderFinance.estimatedNet === "number" ? (
-                          <span className="font-serif text-sm font-semibold text-emerald-700">{formatPrice(orderFinance.estimatedNet)}</span>
-                        ) : (
-                          <span className="font-mono text-amber-700">{String(orderFinance.estimatedNet)}</span>
-                        )}
-                      </div>
-                      {(orderFinance as any).amountReceived !== undefined && (orderFinance as any).amountReceived !== (orderFinance as any).netSettlement && (
-                        <div className="flex justify-between text-[#495464]/70">
-                          <span>Amount Received (PostEx)</span>
-                          {typeof (orderFinance as any).amountReceived === "number" ? (
-                            <span className="font-mono font-medium text-[#495464]">{formatPrice((orderFinance as any).amountReceived)}</span>
-                          ) : (
-                            <span className="font-mono text-[#495464]/60">{String((orderFinance as any).amountReceived)}</span>
-                          )}
-                        </div>
-                      )}
-
-                      {orderFinance.pendingNotes?.length > 0 ? (
-                        <p className="pt-1 text-[10px] text-amber-700/90 leading-snug">
-                          {orderFinance.pendingNotes.join(" ")}
-                        </p>
-                      ) : null}
-                    </div>
-                  )}
-                </div>
-              )}
-
-              {/* Generic Payment & Financial Breakdown for non-COD methods */}
-              {selectedOrder.paymentMethod !== "cod" && (
-                <div className="bg-[#E8E8E8]/50 border border-[#BBBFCA]/30 p-4 space-y-2 text-xs tracking-wider">
-                  <div className="flex items-center justify-between border-b border-[#BBBFCA]/30 pb-2">
-                    <h4 className="text-[11px] uppercase tracking-widest font-semibold text-[#495464]">
-                      Payment &amp; Financial Breakdown
-                    </h4>
-                    {orderFinance?.provisional ? (
-                      <span className="text-[9px] uppercase tracking-wider font-semibold px-1.5 py-0.5 bg-amber-100 text-amber-800 border border-amber-300">
-                        Provisional
-                      </span>
-                    ) : null}
-                  </div>
-
-                  {!orderFinance ? (
-                    <p className="text-[#495464]/60">
-                      {selectedOrder.id ? "Loading financials…" : ""}
-                    </p>
-                  ) : (
-                    <div className="space-y-1.5">
-                      {(orderFinance.lines || []).map((line: any, i: number) => {
-                        const isMoney = typeof line.value === "number";
-                        return (
-                          <div key={i} className="flex items-center justify-between gap-3">
-                            <span className="text-[#495464]/80">{line.label}</span>
-                            <span
-                              className={`font-mono font-medium text-right ${
-                                isMoney
-                                  ? "text-[#495464]"
-                                  : line.state === "pending"
-                                  ? "text-amber-700"
-                                  : line.state === "unavailable"
-                                  ? "text-[#495464]/50"
-                                  : "text-emerald-700"
-                              }`}
-                            >
-                              {isMoney ? formatPrice(line.value) : line.value}
-                            </span>
-                          </div>
-                        );
-                      })}
-                      {orderFinance.pendingNotes?.length > 0 ? (
-                        <p className="pt-1 text-[10px] text-amber-700/90 leading-snug">
-                          {orderFinance.pendingNotes.join(" ")}
-                        </p>
-                      ) : null}
-                    </div>
-                  )}
-                </div>
-              )}
-
               {/* Shipping & Recipient Info */}
               <div className="bg-[#E8E8E8]/50 border border-[#BBBFCA]/30 p-4 space-y-2 text-xs">
                 <h4 className="text-[11px] uppercase tracking-widest font-semibold text-[#495464] border-b border-[#BBBFCA]/30 pb-2">
@@ -1789,18 +995,6 @@ function OrdersContent() {
                     {selectedOrder.shippingAddress?.address || "Address unspecified"}, {selectedOrder.shippingAddress?.city || "Pakistan"}
                     {selectedOrder.shippingAddress?.province ? `, ${selectedOrder.shippingAddress.province}` : ""}
                     {selectedOrder.shippingAddress?.postalCode ? ` ${selectedOrder.shippingAddress.postalCode}` : ""}
-                  </span>
-                </p>
-                {/* PostEx tracking number (server-side booking + scheduled
-                    sync). Local value from the already-loaded order data —
-                    no request is made to display it. */}
-                <p className="flex items-center gap-2">
-                  <Truck className="w-3.5 h-3.5 text-[#495464]/60" />
-                  <span>
-                    <span className="text-[#495464]/70">Tracking Number: </span>
-                    <span className="font-mono font-semibold">
-                      {selectedOrder.postexTrackingNumber || "Not booked"}
-                    </span>
                   </span>
                 </p>
               </div>
@@ -2000,12 +1194,6 @@ function OrdersContent() {
                 This permanently removes{" "}
                 <span className="font-mono font-semibold">{deleteTarget.orderNumber}</span> from the
                 database and from this list.
-                {deleteTarget.postexTrackingNumber ? (
-                  <span className="block mt-1.5 text-rose-700">
-                    This order was pushed to PostEx ({deleteTarget.postexTrackingNumber}). The PostEx
-                    shipment is kept on PostEx's side and is NOT cancelled by this delete.
-                  </span>
-                ) : null}
               </p>
 
               <div className="space-y-2">

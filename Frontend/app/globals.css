@@ -1,7 +1,11 @@
 @tailwind base;
 @tailwind components;
 @tailwind utilities;
-
+:root {
+  --font-cormorant: "Cormorant Garamond";
+  --font-jakarta: "Plus Jakarta Sans";
+  --font-inter: "Inter";
+}
 :root {
   --bg-primary: #F4F4F2;
   --surface-secondary: #E8E8E8;

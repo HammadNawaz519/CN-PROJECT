@@ -37,10 +37,10 @@ export default async function ShippingPage() {
         <div className="space-y-8 text-xs sm:text-sm text-[#495464]/80 leading-relaxed uppercase tracking-wider">
           <div className="bg-[#E8E8E8]/40 border border-[#BBBFCA]/40 p-8 space-y-4">
             <h2 className="font-serif text-xl font-medium text-[#495464]">
-              Pakistan Delivery via PostEx
+              Pakistan Delivery
             </h2>
             <p>
-              Orders are securely packaged and dispatched through PostEx, Pakistan's express delivery service.
+              Orders are securely packaged and dispatched for delivery across Pakistan.
             </p>
             <ul className="list-disc pl-5 space-y-2">
               <li>Delivery within 2 to 3 Business Days</li>

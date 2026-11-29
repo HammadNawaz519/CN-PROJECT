@@ -1,6 +1,5 @@
 import type { Metadata, Viewport } from "next";
 import Script from "next/script";
-import { Cormorant_Garamond, Inter, Plus_Jakarta_Sans } from "next/font/google";
 import { getCachedNavigationItems, type NavigationItem } from "@/lib/db/store";
 import WhatsAppButton from "@/components/storefront/WhatsAppButton";
 import "./globals.css";
@@ -18,29 +17,6 @@ import ServiceWorkerRegister from "@/components/pwa/ServiceWorkerRegister";
 import IdlePrefetcher from "@/components/pwa/IdlePrefetcher";
 import OfflineCacheWarmer from "@/components/pwa/OfflineCacheWarmer";
 import OfflineRecovery from "@/components/pwa/OfflineRecovery";
-
-const cormorant = Cormorant_Garamond({
-  subsets: ["latin"],
-  variable: "--font-cormorant",
-  weight: ["300", "400", "500", "600", "700"],
-  display: "swap",
-});
-
-const jakarta = Plus_Jakarta_Sans({
-  subsets: ["latin"],
-  variable: "--font-jakarta",
-  weight: ["300", "400", "500", "600", "700"],
-  display: "swap",
-});
-
-// Inter — the refined modern sans-serif for the hero heading / navigation
-// (light weights + tight tracking read "luxury"; the legacy serif is gone).
-const inter = Inter({
-  subsets: ["latin"],
-  variable: "--font-inter",
-  weight: ["300", "400", "500", "600"],
-  display: "swap",
-});
 
 /**
  * Inline boot indicator (injected into the HTML head of every page, no JS
@@ -167,7 +143,7 @@ export default async function RootLayout({
   }
 
   return (
-    <html lang="en" className={`${cormorant.variable} ${jakarta.variable} ${inter.variable}`}>
+    <html lang="en">
       <Script id="shopy-boot" strategy="beforeInteractive">
         {SHOPY_BOOT_SCRIPT}
       </Script>

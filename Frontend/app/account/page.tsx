@@ -59,9 +59,7 @@ import ReviewModal from "@/components/review/ReviewModal";
 import StarRating from "@/components/ui/StarRating";
 import { ConfirmModal } from "@/components/admin/ConfirmModal";
 
-// Orders a customer may still cancel (i.e. before they are dispatched and
-// before the order is booked with PostEx). Must mirror the server gate in
-// app/api/orders/[id]/cancel.
+// Orders a customer may still cancel before dispatch.
 const CANCELLABLE_STATUSES = new Set([
   "VERIFYING_PAYMENT",
   "AWAITING_PAYMENT_VERIFICATION",
@@ -447,11 +445,7 @@ export default function AccountPage() {
                       <span className="font-serif text-sm">{formatPrice(ord.total)}</span>
                     </div>
 
-                    {/* Cancel option — available only before dispatch and
-                        before the order is booked with PostEx (courier owns
-                        the lifecycle after booking). */}
-                    {CANCELLABLE_STATUSES.has(String(ord.status || "").toUpperCase()) &&
-                      !ord.postexTrackingNumber && (
+                    {CANCELLABLE_STATUSES.has(String(ord.status || "").toUpperCase()) && (
                       <div className="pt-3 border-t border-[#BBBFCA]/20">
                         <button
                           onClick={() => requestCancelOrder(ord)}

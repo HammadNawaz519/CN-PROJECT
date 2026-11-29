@@ -2,7 +2,7 @@
 
 import React, { useEffect, useState } from "react";
 import Link from "next/link";
-import { Settings, Save, Loader2, CheckCircle2, ShieldCheck, KeyRound, Mail } from "lucide-react";
+import { Save, Loader2, ShieldCheck, KeyRound } from "lucide-react";
 import AdminHeader from "@/components/admin/AdminHeader";
 import { useToast } from "@/context/ToastContext";
 
@@ -99,9 +99,6 @@ export default function AdminSettingsPage() {
   const [curWipe, setCurWipe] = useState("");
   const [newWipe, setNewWipe] = useState("");
   const [newWipe2, setNewWipe2] = useState("");
-  // Forgot flow: request code → enter code + new password.
-  const [forgotSent, setForgotSent] = useState(false);
-  const [otp, setOtp] = useState("");
 
   useEffect(() => {
     fetch("/api/admin/security/wipe-password")
@@ -132,52 +129,6 @@ export default function AdminSettingsPage() {
       }
     } catch {
       showToast("Network error updating wipe password.", "error");
-    } finally {
-      setWipeBusy(false);
-    }
-  };
-
-  const requestWipeCode = async () => {
-    setWipeBusy(true);
-    try {
-      const res = await fetch("/api/admin/security/wipe-password/forgot", { method: "POST" });
-      const data = await res.json().catch(() => ({}));
-      if (res.ok) {
-        setForgotSent(true);
-        showToast("Recovery code sent to your email (valid 10 min).", "success");
-      } else {
-        showToast(data.error || "Could not send a recovery code.", "error");
-      }
-    } catch {
-      showToast("Network error sending recovery code.", "error");
-    } finally {
-      setWipeBusy(false);
-    }
-  };
-
-  const completeWipeRecovery = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!/^\d{6}$/.test(otp) || newWipe.length < 8 || newWipe !== newWipe2) {
-      showToast("Enter the 6-digit code and matching new passwords (8+ chars).", "error");
-      return;
-    }
-    setWipeBusy(true);
-    try {
-      const res = await fetch("/api/admin/security/wipe-password/verify-otp", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ otp, newPassword: newWipe }),
-      });
-      const data = await res.json().catch(() => ({}));
-      if (res.ok && data.success) {
-        showToast("DB-wipe password reset.", "success");
-        setWipeSet(true);
-        setOtp(""); setNewWipe(""); setNewWipe2(""); setForgotSent(false);
-      } else {
-        showToast(data.error || "Recovery code not accepted.", "error");
-      }
-    } catch {
-      showToast("Network error completing recovery.", "error");
     } finally {
       setWipeBusy(false);
     }
@@ -596,7 +547,7 @@ export default function AdminSettingsPage() {
               </form>
             </div>
           ) : (
-            <div className="grid grid-cols-1 lg:grid-cols-2 gap-8">
+            <div className="grid grid-cols-1 gap-8">
               {/* Change: current → new */}
               <div>
                 <h3 className="text-[11px] uppercase tracking-widest text-[#495464]/70 font-semibold mb-3 flex items-center gap-1.5">
@@ -629,51 +580,6 @@ export default function AdminSettingsPage() {
                 </form>
               </div>
 
-              {/* Forgot: emailed recovery code */}
-              <div>
-                <h3 className="text-[11px] uppercase tracking-widest text-[#495464]/70 font-semibold mb-3 flex items-center gap-1.5">
-                  <Mail className="w-3.5 h-3.5" /> Forgot It?
-                </h3>
-                {!forgotSent ? (
-                  <div className="space-y-3 max-w-sm">
-                    <p className="text-xs text-[#495464]/70">
-                      We'll email a one-time 6-digit code to your account address to reset
-                      this password.
-                    </p>
-                    <button onClick={requestWipeCode} disabled={wipeBusy}
-                      className="inline-flex items-center gap-2 px-4 py-2.5 border border-[#495464] text-[#495464] text-xs uppercase tracking-widest font-medium hover:bg-[#495464] hover:text-[#F4F4F2] transition-colors disabled:opacity-40">
-                      {wipeBusy ? <Loader2 className="w-4 h-4 animate-spin" /> : <Mail className="w-4 h-4" />}
-                      Email Me a Code
-                    </button>
-                  </div>
-                ) : (
-                  <form onSubmit={completeWipeRecovery} className="space-y-4 max-w-sm">
-                    <div>
-                      <label className="block text-[10px] uppercase font-semibold text-[#495464] mb-1">6-Digit Code</label>
-                      <input inputMode="numeric" pattern="\d{6}" required value={otp}
-                        onChange={(e) => setOtp(e.target.value.replace(/\D/g, "").slice(0, 6))}
-                        className="w-full bg-[#E8E8E8] border border-[#BBBFCA] px-3 py-2.5 text-xs font-mono tracking-widest" placeholder="000000" />
-                    </div>
-                    <div>
-                      <label className="block text-[10px] uppercase font-semibold text-[#495464] mb-1">New Wipe Password</label>
-                      <input type="password" required minLength={8} value={newWipe}
-                        onChange={(e) => setNewWipe(e.target.value)}
-                        className="w-full bg-[#E8E8E8] border border-[#BBBFCA] px-3 py-2.5 text-xs" />
-                    </div>
-                    <div>
-                      <label className="block text-[10px] uppercase font-semibold text-[#495464] mb-1">Repeat New</label>
-                      <input type="password" required minLength={8} value={newWipe2}
-                        onChange={(e) => setNewWipe2(e.target.value)}
-                        className="w-full bg-[#E8E8E8] border border-[#BBBFCA] px-3 py-2.5 text-xs" />
-                    </div>
-                    <button type="submit" disabled={wipeBusy || otp.length !== 6 || newWipe.length < 8 || newWipe !== newWipe2}
-                      className="inline-flex items-center gap-2 px-4 py-2.5 bg-[#495464] text-[#F4F4F2] text-xs uppercase tracking-widest font-medium hover:bg-[#363E4B] transition-colors disabled:opacity-40">
-                      {wipeBusy ? <Loader2 className="w-4 h-4 animate-spin" /> : <CheckCircle2 className="w-4 h-4" />}
-                      Reset Wipe Password
-                    </button>
-                  </form>
-                )}
-              </div>
             </div>
           )}
         </div>

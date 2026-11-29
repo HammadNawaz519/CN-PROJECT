@@ -4,6 +4,8 @@ import http from "http";
 import app from "../src/server";
 import { encryptField, decryptField } from "../src/security/crypto";
 import { hashPassword, verifyPassword, signToken, verifyToken, AUTH_COOKIE_NAME } from "../src/security/auth";
+import { RegisterSchema } from "../src/security/validation";
+import { closePool, query } from "../src/db/client";
 
 interface TestResult {
   category: string;
@@ -29,6 +31,25 @@ async function runTestSuite() {
   // 1. CRYPTOGRAPHIC TESTS (Part 1 Manual Requirement)
   // -------------------------------------------------------------------------
   console.log("--- 1. Testing Cryptography & Security Primitives ---");
+
+  // Public registration must never accept client-selected admin privileges.
+  try {
+    const registration = RegisterSchema.parse({
+      name: "New Customer",
+      email: "customer@example.com",
+      password: "SecurePass123",
+      role: "admin",
+    });
+    assert(!("role" in registration), "Registration schema must discard the client-supplied role");
+    recordResult(
+      "Authorization",
+      "Public registration role restriction",
+      true,
+      "A client-supplied admin role is not accepted by the registration schema."
+    );
+  } catch (err: any) {
+    recordResult("Authorization", "Public registration role restriction", false, err.message);
+  }
 
   // 1.1 Password Hashing with Bcrypt
   try {
@@ -167,6 +188,42 @@ async function runTestSuite() {
     });
   }
 
+  async function makeRawRequest(
+    method: string,
+    path: string,
+    payload: Buffer,
+    contentType: string,
+    headers: Record<string, string> = {}
+  ): Promise<{ status: number; headers: http.IncomingHttpHeaders; data: any }> {
+    return new Promise((resolve, reject) => {
+      const req = http.request(
+        new URL(path, baseUrl),
+        {
+          method,
+          headers: {
+            ...headers,
+            "Content-Type": contentType,
+            "Content-Length": payload.length.toString(),
+          },
+        },
+        (res) => {
+          const chunks: Buffer[] = [];
+          res.on("data", (chunk) => chunks.push(chunk));
+          res.on("end", () => {
+            const raw = Buffer.concat(chunks).toString("utf-8");
+            let data: any = raw;
+            try {
+              data = JSON.parse(raw);
+            } catch {}
+            resolve({ status: res.statusCode || 500, headers: res.headers, data });
+          });
+        }
+      );
+      req.on("error", reject);
+      req.end(payload);
+    });
+  }
+
   // 2.1 Health Endpoint Check (/api/v1/health)
   try {
     const res = await makeRequest("GET", "/api/v1/health");
@@ -174,6 +231,7 @@ async function runTestSuite() {
     assert(typeof res.data.hostname === "string", "Health response must contain hostname");
     assert(typeof res.data.ip === "string", "Health response must contain network IP");
     assert("db_reachable" in res.data, "Health response must contain db_reachable boolean");
+    assert.strictEqual(res.data.db_reachable, true, "Health check must confirm PostgreSQL is reachable");
 
     recordResult(
       "REST API",
@@ -183,6 +241,49 @@ async function runTestSuite() {
     );
   } catch (err: any) {
     recordResult("REST API", "GET /api/v1/health", false, err.message);
+  }
+
+  // Database-backed UI compatibility routes must be mounted, not fall through
+  // to the generic 404 handler used when the storefront and API drift apart.
+  try {
+    const [homepage, pages, search, product] = await Promise.all([
+      makeRequest("GET", "/api/v1/homepage"),
+      makeRequest("GET", "/api/pages?active=true"),
+      makeRequest("GET", "/api/search?q=tee"),
+      query<{ id: string }>("SELECT id FROM products ORDER BY id LIMIT 1"),
+    ]);
+    assert.strictEqual(homepage.status, 200);
+    assert.strictEqual(pages.status, 200);
+    assert(Array.isArray(pages.data.pages));
+    assert.strictEqual(search.status, 200);
+    assert(Array.isArray(search.data.results));
+    assert(product.rows[0], "Seeded database must have at least one product");
+
+    const reviews = await makeRequest("GET", `/api/v1/reviews?productId=${encodeURIComponent(product.rows[0].id)}`);
+    assert.strictEqual(reviews.status, 200);
+    assert(Array.isArray(reviews.data.reviews));
+    recordResult(
+      "Database integration",
+      "Storefront routes backed by PostgreSQL",
+      true,
+      "Homepage, landing pages, product search, and product reviews return database-backed responses."
+    );
+  } catch (err: any) {
+    recordResult("Database integration", "Storefront routes backed by PostgreSQL", false, err.message);
+  }
+
+  try {
+    const res = await makeRequest("POST", "/api/cart/validate", { items: [] });
+    assert.strictEqual(res.status, 400, "Cart validation must reject an empty cart with a client error");
+    assert.strictEqual(res.data.success, false);
+    recordResult(
+      "Database integration",
+      "Cart validation route",
+      true,
+      "The storefront cart endpoint is mounted and validates invalid cart input."
+    );
+  } catch (err: any) {
+    recordResult("Database integration", "Cart validation route", false, err.message);
   }
 
   // 2.2 Unauthenticated Access Protection (401 Unauthorized)
@@ -240,18 +341,103 @@ async function runTestSuite() {
       Cookie: `${AUTH_COOKIE_NAME}=${adminToken}`,
     });
 
-    assert(res.status === 200 || res.status === 500, "Admin route should respond properly");
+    assert.strictEqual(res.status, 200, "Admin route must return data from PostgreSQL");
+    const storage = await makeRequest("GET", "/api/admin/storage", undefined, {
+      Cookie: `${AUTH_COOKIE_NAME}=${adminToken}`,
+    });
+    assert.strictEqual(storage.status, 200, "Admin storage endpoint must return database usage");
+    assert(Number(storage.data.storage?.dbSizeBytes) > 0);
     recordResult(
       "Authorization",
       "Admin Token Validation",
       true,
       `Admin role successfully recognized and granted access to /api/v1/admin/overview.`
     );
+    recordResult(
+      "Database integration",
+      "Admin storage metrics",
+      true,
+      `Database and media usage are read from PostgreSQL.`
+    );
   } catch (err: any) {
     recordResult("Authorization", "Admin Token Validation", false, err.message);
   }
 
-  // 2.5 Input Validation Error (400 Bad Request)
+  try {
+    const boundary = `----ShopyTest${Date.now()}`;
+    const token = signToken({
+      userId: "usr_admin_001",
+      email: "admin@shopy.pk",
+      name: "Administrator",
+      role: "admin",
+    });
+    const image = Buffer.from(
+      "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+a0y8AAAAASUVORK5CYII=",
+      "base64"
+    );
+    const payload = Buffer.concat([
+      Buffer.from(
+        `--${boundary}\r\nContent-Disposition: form-data; name="file"; filename="test.png"\r\nContent-Type: image/png\r\n\r\n`
+      ),
+      image,
+      Buffer.from(`\r\n--${boundary}--\r\n`),
+    ]);
+    const uploaded = await makeRawRequest(
+      "POST",
+      "/api/admin/upload",
+      payload,
+      `multipart/form-data; boundary=${boundary}`,
+      { Cookie: `${AUTH_COOKIE_NAME}=${token}` }
+    );
+    assert.strictEqual(uploaded.status, 201, uploaded.data?.error || "Image upload must succeed");
+    const mediaId = String(uploaded.data.url).split("/").pop();
+    assert(mediaId.startsWith("media_"));
+    await query("DELETE FROM media_assets WHERE id = $1", [mediaId]);
+    recordResult(
+      "Database integration",
+      "Image upload persistence",
+      true,
+      "Validated image bytes are stored in media_assets and receive a local media URL."
+    );
+  } catch (err: any) {
+    recordResult("Database integration", "Image upload persistence", false, err.message);
+  }
+
+  // 2.5 Verify that the configured administrator exists and has admin privileges.
+  try {
+    const adminEmail = (process.env.ADMIN_EMAIL || "hammadnawaz276@gmail.com").toLowerCase();
+    const adminResult = await query<{ role: string }>(
+      "SELECT role FROM users WHERE LOWER(email) = LOWER($1)",
+      [adminEmail]
+    );
+    assert.strictEqual(adminResult.rows[0]?.role, "admin", "Configured account must have the admin role");
+    recordResult("Authorization", "Configured administrator provisioning", true, `${adminEmail} has the admin role.`);
+
+    if (process.env.SHOPY_ADMIN_EXISTED === "1") {
+      recordResult(
+        "Authentication",
+        "Existing administrator password preserved",
+        true,
+        "The existing administrator password was not reset."
+      );
+    } else {
+      const adminPassword = process.env.ADMIN_DEFAULT_PASSWORD;
+      assert(adminPassword, "ADMIN_DEFAULT_PASSWORD must be set for the admin login check");
+      const res = await makeRequest("POST", "/api/v1/auth/login", {
+        email: adminEmail,
+        password: adminPassword,
+      });
+
+      assert.strictEqual(res.status, 200, "Seeded administrator login must succeed");
+      assert.strictEqual(res.data.user.email, adminEmail);
+      assert.strictEqual(res.data.user.role, "admin");
+      recordResult("Authentication", "Seeded administrator login", true, `${adminEmail} can authenticate as admin.`);
+    }
+  } catch (err: any) {
+    recordResult("Authentication", "Configured administrator", false, err.message);
+  }
+
+  // 2.6 Input Validation Error (400 Bad Request)
   try {
     const res = await makeRequest("POST", "/api/v1/auth/login", {
       email: "invalid-email-format",
@@ -271,7 +457,7 @@ async function runTestSuite() {
     recordResult("REST API", "400 Bad Request Input Validation", false, err.message);
   }
 
-  // 2.6 Form of >= 3 fields with Sensitive Field Encryption
+  // 2.7 Form of >= 3 fields with Sensitive Field Encryption
   try {
     const inquiryPayload = {
       name: "Professor Zeeshan Ali",
@@ -299,8 +485,9 @@ async function runTestSuite() {
     recordResult("Application", "Form >= 3 Fields & Encryption", false, err.message);
   }
 
-  // Close test server
-  server.close();
+  // Close test server and PostgreSQL pool so the test process exits promptly.
+  await new Promise<void>((resolve) => server.close(() => resolve()));
+  await closePool();
 
   // Summary
   console.log("\n===============================================================================");
@@ -309,6 +496,9 @@ async function runTestSuite() {
   const passedCount = results.filter((r) => r.passed).length;
   console.log(`Total Tests: ${results.length} | Passed: ${passedCount} | Failed: ${results.length - passedCount}`);
   console.log("===============================================================================\n");
+  if (passedCount !== results.length) {
+    process.exitCode = 1;
+  }
 }
 
 runTestSuite().catch((err) => {

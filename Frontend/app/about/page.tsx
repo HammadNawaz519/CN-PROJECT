@@ -37,7 +37,7 @@ export default function AboutPage() {
               How Delivery Works
             </h2>
             <p>
-              Your order is packed and dispatched through PostEx and reaches you within
+              Your order is carefully packed and prepared for delivery within
               2 to 3 business days.
             </p>
           </div>

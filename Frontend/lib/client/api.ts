@@ -4,10 +4,19 @@
  * Nginx on VM1 proxies /api/ requests to VM2 standalone backend.
  */
 
-const API_BASE = "/api/v1";
+const API_BASE = (process.env.NEXT_PUBLIC_API_URL || "/api/v1").replace(/\/+$/, "");
+
+export function getApiUrl(endpoint: string): string {
+  if (/^https?:\/\//i.test(endpoint)) return endpoint;
+  if (endpoint.startsWith("/api/v1")) {
+    return `${API_BASE}${endpoint.slice("/api/v1".length)}`;
+  }
+  if (endpoint.startsWith("/api")) return endpoint;
+  return `${API_BASE}${endpoint.startsWith("/") ? "" : "/"}${endpoint}`;
+}
 
 export async function fetchApi<T = any>(endpoint: string, options: RequestInit = {}): Promise<T> {
-  const url = endpoint.startsWith("/api") ? endpoint : `${API_BASE}${endpoint.startsWith("/") ? "" : "/"}${endpoint}`;
+  const url = getApiUrl(endpoint);
 
   const headers: Record<string, string> = {
     "Content-Type": "application/json",
@@ -17,7 +26,7 @@ export async function fetchApi<T = any>(endpoint: string, options: RequestInit =
   const res = await fetch(url, {
     ...options,
     headers,
-    credentials: "same-origin", // Ensures HttpOnly cookies are attached
+    credentials: "include",
   });
 
   const data = await res.json().catch(() => ({}));
@@ -57,6 +66,24 @@ export async function getProduct(idOrSlug: string) {
 
 export async function getHomepage() {
   return fetchApi("/homepage");
+}
+
+export async function getLandingPages(activeOnly = true) {
+  const res = await fetchApi<{ success: boolean; pages: any[] }>(
+    `/pages?active=${activeOnly ? "true" : "false"}`
+  );
+  return res.pages || [];
+}
+
+export async function getLandingPage(slug: string) {
+  const res = await fetchApi<{ success: boolean; page: any }>(`/pages/${encodeURIComponent(slug)}`);
+  return res.page;
+}
+
+export async function getProductReviews(productId: string, limit = 20) {
+  return fetchApi<{ success: boolean; reviews: any[]; summary: any }>(
+    `/reviews?productId=${encodeURIComponent(productId)}&limit=${limit}`
+  );
 }
 
 export async function getStoreSettings() {

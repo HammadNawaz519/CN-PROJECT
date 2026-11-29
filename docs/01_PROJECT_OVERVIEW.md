@@ -70,7 +70,7 @@ A secondary deployment is implemented on **VM3** using Docker Engine, orchestrat
 | **Session & Auth** | Supabase Auth / Next Auth | Cryptographic JWT signed with HS256, HttpOnly/Secure/SameSite cookies |
 | **Password Security** | Cloud Provider Hashing | Bcrypt (Cost Factor 12) |
 | **Data Encryption** | Cloud Provider Encryption | AES-256-GCM Authenticated Cipher (Field-at-rest) |
-| **Logistics / Courier** | PostEx API Cloud Webhooks | Local Simulated Dispatch & In-Memory Verification |
+| **Logistics / Courier** | External courier API | Local order fulfillment workflow |
 | **Rate Limiting** | Upstash Redis Cloud REST | Nginx `limit_req_zone` (5 req/min, burst 3 -> 429) |
 | **Network Security** | Cloudflare Edge WAF | UFW Stateful Firewall (Default Deny Incoming) |
 | **Containerization** | None (Cloud PaaS) | Docker Engine with `lab-net` User-Defined Bridge |

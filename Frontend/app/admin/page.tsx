@@ -77,16 +77,6 @@ export default function AdminDashboardPage() {
       { method: "bank", collected: 0, deductions: 0, net: 0 },
       { method: "card", collected: 0, deductions: 0, net: 0 },
     ],
-    cod: {
-      grossSales: 0,
-      deliveredGross: 0,
-      pendingSettlement: 0,
-      settledGross: 0,
-      deductions: 0,
-      refunds: 0,
-      netRevenue: 0,
-      estimatedTaxWithholding: 0,
-    },
   };
   const revenueTrend = Array.isArray(data?.revenueTrend) ? data.revenueTrend : [];
   const maxTrendRevenue = Math.max(1, ...revenueTrend.map((point: any) => Number(point.revenue) || 0));
@@ -254,16 +244,6 @@ export default function AdminDashboardPage() {
           </div>
 
           <div className="space-y-6">
-            <div className="bg-[#F4F4F2] border border-[#BBBFCA]/40 p-5 shadow-xs">
-              <h2 className="font-serif text-lg font-medium text-[#495464]">COD Settlement</h2>
-              <p className="text-[10px] text-[#495464]/60 uppercase tracking-widest mt-0.5">PostEx reconciliation</p>
-              <div className="grid grid-cols-2 gap-3 mt-4 text-xs">
-                <div><span className="text-[#495464]/60">Delivered</span><strong className="block mt-1">{formatPrice(finance.cod.deliveredGross || 0)}</strong></div>
-                <div><span className="text-[#495464]/60">Pending</span><strong className="block mt-1 text-amber-700">{formatPrice(finance.cod.pendingSettlement || 0)}</strong></div>
-                <div><span className="text-[#495464]/60">Deductions</span><strong className="block mt-1 text-rose-700">-{formatPrice(finance.cod.deductions || 0)}</strong></div>
-                <div><span className="text-[#495464]/60">Net settled</span><strong className="block mt-1 text-emerald-700">{formatPrice(finance.cod.netRevenue || 0)}</strong></div>
-              </div>
-            </div>
             <div className="bg-[#F4F4F2] border border-[#BBBFCA]/40 p-5 shadow-xs">
               <h2 className="font-serif text-lg font-medium text-[#495464]">Bank / Raast Settlement</h2>
               <p className="text-[10px] text-[#495464]/60 uppercase tracking-widest mt-0.5">Verified payments and refunds</p>

@@ -86,10 +86,7 @@ export default function OrderConfirmationPage({ params }: { params: { id: string
   // line instead of the normal Confirmed → Preparing → Dispatching flow.
   const statusUpper = String(order.status || "").toUpperCase();
 
-  // Unified Order Status indicator:
-  //  - verifying-stage status  → blinking orange (existing design)
-  //  - admin VERIFIED the order → green
-  //  - after that, the PostEx-driven statuses take over below.
+  // Unified status indicator for verification, dispatch, and terminal states.
   const isVerifiedStatus = statusUpper === "VERIFIED";
   const isVerifying =
     !isVerifiedStatus &&

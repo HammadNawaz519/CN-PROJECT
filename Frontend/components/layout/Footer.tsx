@@ -37,7 +37,6 @@ export default function Footer({ initialNavItems }: { initialNavItems?: Navigati
     "/order-confirmation",
     "/login",
     "/register",
-    "/forgot-password",
     "/product",
   ];
 

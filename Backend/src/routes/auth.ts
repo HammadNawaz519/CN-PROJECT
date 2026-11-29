@@ -100,7 +100,7 @@ router.post("/register", async (req: Request, res: Response): Promise<void> => {
     return;
   }
 
-  const { name, email, password, role } = parse.data;
+  const { name, email, password } = parse.data;
 
   // Check existing user
   const existing = await query("SELECT id FROM users WHERE LOWER(email) = LOWER($1)", [
@@ -116,7 +116,7 @@ router.post("/register", async (req: Request, res: Response): Promise<void> => {
 
   const hashedPassword = await hashPassword(password);
   const userId = `usr_${Date.now()}_${Math.random().toString(36).substring(2, 7)}`;
-  const effectiveRole = role === "admin" ? "admin" : "user";
+  const effectiveRole = "user";
 
   await query(
     `INSERT INTO users (id, name, email, password_hash, role)

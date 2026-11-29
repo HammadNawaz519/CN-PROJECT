@@ -5,8 +5,6 @@
 # Only Port 443 Published to Host
 # ==============================================================================
 
-version: "3.8"
-
 networks:
   lab-net:
     name: lab-net
@@ -54,9 +52,9 @@ services:
       - HOST=0.0.0.0
       - LAB_IP=192.168.XX.30
       # Connects to PostgreSQL container by Docker service name "db"
-      - DATABASE_URL=postgresql://${DB_USER:-shopy_user}:${DB_PASS:-ShopyLab2026!Secure}@db:5432/${DB_NAME:-shopy_db}
-      - JWT_SECRET=${JWT_SECRET:-shopy_super_secret_jwt_key_cn_lab_2026_itu_must_be_min_32_chars}
-      - ENCRYPTION_KEY=${ENCRYPTION_KEY:-0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef}
+      - DATABASE_URL=postgresql://${DB_USER:?Set DB_USER}:${DB_PASS:?Set DB_PASS}@db:5432/${DB_NAME:-shopy_db}
+      - JWT_SECRET=${JWT_SECRET:?Set JWT_SECRET}
+      - ENCRYPTION_KEY=${ENCRYPTION_KEY:?Set ENCRYPTION_KEY}
     networks:
       - lab-net
     depends_on:
@@ -79,7 +77,7 @@ services:
       - "5432"
     environment:
       - POSTGRES_USER=${DB_USER:-shopy_user}
-      - POSTGRES_PASSWORD=${DB_PASS:-ShopyLab2026!Secure}
+      - POSTGRES_PASSWORD=${DB_PASS:?Set DB_PASS}
       - POSTGRES_DB=${DB_NAME:-shopy_db}
     volumes:
       - db_data:/var/lib/postgresql/data

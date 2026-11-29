@@ -28,8 +28,6 @@ export interface OrderRecord {
   status: string;
   paymentStatus: string;
   paymentMethod: string;
-  /** PostEx tracking number, present once the order has been pushed. */
-  postexTrackingNumber?: string;
   shippingAddress: {
     firstName: string;
     lastName: string;
@@ -150,14 +148,6 @@ export default function OrderInvoicePrint({ order, paperSize: sizeId = "a4" }: O
             <p className="text-[#495464]">
               Order Date: <span className="text-[#111111] font-medium">{formattedDate}</span>
             </p>
-            {order.postexTrackingNumber ? (
-              <p className="text-[#495464]">
-                PostEx Tracking:{" "}
-                <strong className="text-[#111111] font-mono text-sm font-semibold">
-                  {order.postexTrackingNumber}
-                </strong>
-              </p>
-            ) : null}
           </div>
         </div>
 

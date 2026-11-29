@@ -806,8 +806,8 @@ export default function AdminProductsPage() {
                     />
                   </div>
 
-                  {/* Logistics weight (kg) — admin-only. Saved to DB and sent
-                      to PostEx + the packing slip; NEVER shown on the storefront. */}
+                  {/* Logistics weight (kg) — admin-only. Saved to DB and used
+                      on the packing slip; never shown on the storefront. */}
                   <div>
                     <label className="h-6 flex items-end text-[10px] uppercase tracking-widest font-semibold text-[#495464] mb-1.5">
                       Weight (kg)

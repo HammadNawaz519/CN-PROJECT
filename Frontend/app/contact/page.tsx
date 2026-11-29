@@ -3,6 +3,7 @@
 import React, { useState, useEffect } from "react";
 import { ArrowRight, Loader2, CheckCircle2, Shield, Lock, MessageSquare } from "lucide-react";
 import { useToast } from "@/context/ToastContext";
+import { getApiUrl } from "@/lib/client/api";
 
 interface InquiryRecord {
   id: number;
@@ -47,7 +48,7 @@ export default function ContactPage() {
   const loadInquiries = async () => {
     setLoadingList(true);
     try {
-      const res = await fetch("/api/v1/inquiries");
+      const res = await fetch(getApiUrl("/api/v1/inquiries"), { credentials: "include" });
       if (res.ok) {
         const data = await res.json();
         if (data.inquiries) {
@@ -66,10 +67,11 @@ export default function ContactPage() {
     setLoading(true);
 
     try {
-      const res = await fetch("/api/v1/inquiries", {
+      const res = await fetch(getApiUrl("/api/v1/inquiries"), {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(formData),
+        credentials: "include",
       });
 
       const data = await res.json();

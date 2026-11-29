@@ -5,6 +5,7 @@ import Link from "next/link";
 import { Lock, ArrowRight, Loader2, CheckCircle2, ShieldCheck } from "lucide-react";
 import { useAuth } from "@/context/AuthContext";
 import { useToast } from "@/context/ToastContext";
+import { getApiUrl } from "@/lib/client/api";
 
 export default function ChangePasswordPage() {
   const { user, loading: authLoading } = useAuth();
@@ -51,10 +52,11 @@ export default function ChangePasswordPage() {
     setLoading(true);
 
     try {
-      const res = await fetch("/api/v1/auth/change-password", {
+      const res = await fetch(getApiUrl("/api/v1/auth/change-password"), {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ currentPassword, newPassword }),
+        credentials: "include",
       });
 
       const data = await res.json();

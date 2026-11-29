@@ -5,40 +5,56 @@ import { encryptField } from "../security/crypto";
 export async function seedDb(): Promise<void> {
   console.log("[DB SEED] Seeding demo database records...");
 
-  // 1. Users (Admin + Regular User)
-  const adminPassHash = await hashPassword("Admin@1234");
+  // 1. Provision the configured administrator without resetting an existing password.
+  const adminEmail = (process.env.ADMIN_EMAIL || "hammadnawaz276@gmail.com").trim().toLowerCase();
+  const existingAdmin = await query(
+    "UPDATE users SET role = 'admin', updated_at = NOW() WHERE LOWER(email) = LOWER($1) RETURNING id",
+    [adminEmail]
+  );
+
+  if (existingAdmin.rows.length === 0) {
+    const adminPassword = process.env.ADMIN_DEFAULT_PASSWORD;
+    if (!adminPassword) {
+      throw new Error("ADMIN_DEFAULT_PASSWORD is required to create the administrator account.");
+    }
+
+    const adminPassHash = await hashPassword(adminPassword);
+    await query(
+      `INSERT INTO users (id, name, email, password_hash, role)
+       VALUES ($1, $2, $3, $4, 'admin')
+       ON CONFLICT (email) DO UPDATE SET role = 'admin', updated_at = NOW()`,
+      ["usr_admin_hammad_001", "Hammad Nawaz", adminEmail, adminPassHash]
+    );
+    console.log(`  ✓ Administrator account provisioned (${adminEmail})`);
+  } else {
+    console.log(`  ✓ Existing administrator retained (${adminEmail})`);
+  }
+
+  // 2. Regular demonstration account
   const userPassHash = await hashPassword("User@1234");
 
   await query(
     `INSERT INTO users (id, name, email, password_hash, role)
-     VALUES 
-       ($1, $2, $3, $4, 'admin'),
-       ($5, $6, $7, $8, 'user')
-     ON CONFLICT (email) DO UPDATE SET 
-       password_hash = EXCLUDED.password_hash,
-       role = EXCLUDED.role;`,
+     VALUES ($1, $2, $3, $4, 'user')
+     ON CONFLICT (email) DO NOTHING;`,
     [
-      "usr_admin_001",
-      "Lead Atelier Administrator",
-      "admin@shopy.pk",
-      adminPassHash,
       "usr_client_001",
       "Hammad Nawaz (Demo Client)",
       "user@shopy.pk",
       userPassHash,
     ]
   );
-  console.log("  ✓ Admin & Client users seeded (admin@shopy.pk / user@shopy.pk)");
+  console.log("  ✓ Demo client account seeded (user@shopy.pk)");
 
-  // 2. Store Settings
+  // 3. Store Settings
   await query(
     `INSERT INTO store_settings (id, store_name, support_email, currency, currency_symbol, free_shipping_threshold, flat_shipping_rate, cod_enabled, bank_transfer_enabled)
      VALUES ('primary', 'SHOPY Atelier', 'concierge@shopy.pk', 'PKR', 'Rs.', 5000, 250, true, true)
-     ON CONFLICT (id) DO UPDATE SET store_name = EXCLUDED.store_name;`
+     ON CONFLICT (id) DO NOTHING;`
   );
   console.log("  ✓ Store settings seeded");
 
-  // 3. Categories
+  // 4. Categories
   const categories = [
     {
       id: "cat_men",
@@ -82,13 +98,13 @@ export async function seedDb(): Promise<void> {
     await query(
       `INSERT INTO categories (id, slug, name, tagline, image, description, featured)
        VALUES ($1, $2, $3, $4, $5, $6, $7)
-       ON CONFLICT (slug) DO UPDATE SET name = EXCLUDED.name, tagline = EXCLUDED.tagline;`,
+       ON CONFLICT (slug) DO NOTHING;`,
       [c.id, c.slug, c.name, c.tagline, c.image, c.description, c.featured]
     );
   }
   console.log("  ✓ Categories seeded");
 
-  // 4. Products
+  // 5. Products
   const products = [
     {
       id: "prod_001",
@@ -179,7 +195,7 @@ export async function seedDb(): Promise<void> {
     await query(
       `INSERT INTO products (id, name, slug, category_id, category_slug, category_label, price, original_price, description, tag, images, colors, sizes, featured, in_stock, stock_count)
        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16)
-       ON CONFLICT (slug) DO UPDATE SET price = EXCLUDED.price, stock_count = EXCLUDED.stock_count;`,
+       ON CONFLICT (slug) DO NOTHING;`,
       [
         p.id,
         p.name,
@@ -202,37 +218,56 @@ export async function seedDb(): Promise<void> {
   }
   console.log("  ✓ Demonstration products seeded");
 
-  // 5. Inquiries (with AES-256-GCM encrypted phone number demonstrating Part 1 crypto requirement)
+  // 6. Inquiries (with AES-256-GCM encrypted phone number demonstrating Part 1 crypto requirement)
   const phonePlain1 = "+92 300 9876543";
   const phonePlain2 = "+92 321 5551234";
 
   const encPhone1 = encryptField(phonePlain1);
   const encPhone2 = encryptField(phonePlain2);
 
-  await query(
-    `INSERT INTO inquiries (name, email, subject, message, phone_encrypted, phone_last4, status)
-     VALUES 
-       ($1, $2, $3, $4, $5, $6, 'new'),
-       ($7, $8, $9, $10, $11, $12, 'in_progress')
-     ON CONFLICT DO NOTHING;`,
-    [
-      "Dr. Zeeshan Ali",
-      "instructor@itu.edu.pk",
-      "Bespoke Double-Breasted Suit Inquiry",
-      "I am inquiring regarding bespoke custom measurements for the upcoming academic faculty gala.",
-      encPhone1.combined,
-      phonePlain1.slice(-4),
-      "Ayesha Tariq",
-      "ayesha.tariq@gmail.com",
-      "Silk Trench Coat Sizing & Delivery",
-      "Could you please confirm if size M is eligible for same-day concierge delivery in Lahore?",
-      encPhone2.combined,
-      phonePlain2.slice(-4),
-    ]
-  );
+  const demoInquiries = [
+    {
+      name: "Dr. Zeeshan Ali",
+      email: "instructor@itu.edu.pk",
+      subject: "Bespoke Double-Breasted Suit Inquiry",
+      message: "I am inquiring regarding bespoke custom measurements for the upcoming academic faculty gala.",
+      phoneEncrypted: encPhone1.combined,
+      phoneLast4: phonePlain1.slice(-4),
+      status: "new",
+    },
+    {
+      name: "Ayesha Tariq",
+      email: "ayesha.tariq@gmail.com",
+      subject: "Silk Trench Coat Sizing & Delivery",
+      message: "Could you please confirm if size M is eligible for same-day concierge delivery in Lahore?",
+      phoneEncrypted: encPhone2.combined,
+      phoneLast4: phonePlain2.slice(-4),
+      status: "in_progress",
+    },
+  ];
+
+  for (const inquiry of demoInquiries) {
+    await query(
+      `INSERT INTO inquiries (name, email, subject, message, phone_encrypted, phone_last4, status)
+       SELECT $1::VARCHAR(150), $2::VARCHAR(255), $3::VARCHAR(255),
+              $4::TEXT, $5::TEXT, $6::VARCHAR(10), $7::VARCHAR(20)
+       WHERE NOT EXISTS (
+         SELECT 1 FROM inquiries WHERE LOWER(email) = LOWER($2) AND subject = $3
+       );`,
+      [
+        inquiry.name,
+        inquiry.email,
+        inquiry.subject,
+        inquiry.message,
+        inquiry.phoneEncrypted,
+        inquiry.phoneLast4,
+        inquiry.status,
+      ]
+    );
+  }
   console.log("  ✓ Customer Inquiries with AES-256-GCM encrypted phone seeded");
 
-  // 6. Orders
+  // 7. Orders
   await query(
     `INSERT INTO orders (id, order_number, user_id, subtotal, discount, shipping, total, status, payment_status, payment_method, shipping_address)
      VALUES ($1, $2, $3, $4, $5, $6, $7, 'CONFIRMED', 'PAID', 'cod', $8)

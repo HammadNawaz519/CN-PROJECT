@@ -11,7 +11,10 @@ VM2_HOSTNAME="${ROLLNO_A}-api"
 VM2_IP="192.168.${ROLLNO_A}.20"
 DB_NAME="shopy_db"
 DB_USER="shopy_user"
-DB_PASS="ShopyLab2026!Secure"
+DB_PASS="${DB_PASS:-}"
+if [ -z "$DB_PASS" ]; then
+  DB_PASS="$(openssl rand -hex 24)"
+fi
 
 echo "=== Setting VM2 Hostname ==="
 sudo hostnamectl set-hostname "${VM2_HOSTNAME}"
@@ -69,8 +72,8 @@ HOST=${VM2_IP}
 LAB_IP=${VM2_IP}
 NODE_ENV=production
 DATABASE_URL=postgresql://${DB_USER}:${DB_PASS}@127.0.0.1:5432/${DB_NAME}
-JWT_SECRET=shopy_super_secret_jwt_key_cn_lab_2026_itu_must_be_min_32_chars
-ENCRYPTION_KEY=0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef
+JWT_SECRET=$(openssl rand -hex 32)
+ENCRYPTION_KEY=$(openssl rand -hex 32)
 EOF
 
 echo "=== Initializing and Seeding Database ==="

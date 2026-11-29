@@ -1,6 +1,16 @@
 // Client-side adapter for components previously importing from @/lib/db/store
 export * from "./types";
-import { getCategories, getProducts, getProduct, getStoreSettings, getNavigation } from "../client/api";
+import {
+  getCategories,
+  getProducts,
+  getProduct,
+  getStoreSettings,
+  getNavigation,
+  getHomepage,
+  getLandingPages,
+  getLandingPage,
+  getProductReviews,
+} from "../client/api";
 import { CATEGORIES } from "../data/categories";
 import { PRODUCTS } from "../data/products";
 
@@ -64,28 +74,26 @@ export async function getCachedNavigationItems(_activeOnly?: boolean) {
   }
 }
 
-export async function getCachedProductRatingSummary(_productId: string): Promise<any> {
-  return {
-    averageRating: 5.0,
-    totalReviews: 12,
-    reviewCount: 12,
-    distribution: { 5: 10, 4: 2, 3: 0, 2: 0, 1: 0 },
-  };
+export async function getCachedProductRatingSummary(productId: string): Promise<any> {
+  const data = await getProductReviews(productId);
+  return data.summary;
 }
 
 export async function getCachedHomepageConfig() {
+  const data = await getHomepage();
+  const config = data.config || {};
   return {
-    headline: "Artisanal Elegance. Modern Tailoring.",
-    subheadline: "Handcrafted cashmere, structured silhouettes, and bespoke outerwear.",
-    ctaText: "Explore Collection",
-    ctaHref: "/products",
-    collectionsTitle: "Curated Collections",
-    editorialQuote: "Fashion is the armor to survive the reality of everyday life.",
+    ...config,
+    headline: config.heroTitle,
+    subheadline: config.heroSubtitle,
+    image: config.heroImage,
+    ctaText: config.heroCtaText,
+    ctaHref: config.heroCtaLink,
   };
 }
 
-export async function getCachedLandingPages(_activeOnly: boolean = true) {
-  return [];
+export async function getCachedLandingPages(activeOnly: boolean = true) {
+  return getLandingPages(activeOnly);
 }
 
 export async function getCachedCategoryBySlug(slug: string) {
@@ -93,8 +101,12 @@ export async function getCachedCategoryBySlug(slug: string) {
   return (cats as any[]).find((c) => c.slug === slug) || null;
 }
 
-export async function getCachedLandingPageBySlug(_slug: string): Promise<any> {
-  return null;
+export async function getCachedLandingPageBySlug(slug: string): Promise<any> {
+  try {
+    return await getLandingPage(slug);
+  } catch {
+    return null;
+  }
 }
 
 export const db = {
@@ -111,7 +123,9 @@ export const db = {
   getCategories: async () => {
     return getCachedCategories();
   },
-  getReviews: async (_opts?: any) => {
-    return [];
+  getReviews: async (opts: any = {}) => {
+    if (!opts.productId) return [];
+    const data = await getProductReviews(opts.productId, opts.limit || 20);
+    return data.reviews || [];
   },
 };

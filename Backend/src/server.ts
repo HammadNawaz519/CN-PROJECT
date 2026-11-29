@@ -14,6 +14,8 @@ import categoriesRoutes from "./routes/categories";
 import ordersRoutes from "./routes/orders";
 import adminRoutes from "./routes/admin";
 import settingsRoutes from "./routes/settings";
+import legacyAdminRoutes from "./routes/legacy-admin";
+import legacyStorefrontRoutes from "./routes/legacy-storefront";
 import { errorHandler } from "./security/middleware";
 
 const app = express();
@@ -74,6 +76,20 @@ app.use("/api/v1/categories", categoriesRoutes);
 app.use("/api/v1/orders", ordersRoutes);
 app.use("/api/v1/admin", adminRoutes);
 app.use("/api/v1", settingsRoutes);
+app.use("/api/v1", legacyStorefrontRoutes);
+
+// Compatibility endpoints used by the existing storefront/admin UI. In WSL
+// dev Next.js rewrites /api/* here; Nginx forwards the same paths in deployment.
+app.use("/api", healthRoutes);
+app.use("/api/auth", authRoutes);
+app.use("/api/inquiries", inquiriesRoutes);
+app.use("/api/products", productsRoutes);
+app.use("/api/categories", categoriesRoutes);
+app.use("/api/orders", ordersRoutes);
+app.use("/api/admin", adminRoutes);
+app.use("/api/admin", legacyAdminRoutes);
+app.use("/api", legacyStorefrontRoutes);
+app.use("/api", settingsRoutes);
 
 // Root fallback / health probe
 app.get("/", (_req: Request, res: Response) => {
@@ -97,7 +113,7 @@ app.use((req: Request, res: Response) => {
 app.use(errorHandler);
 
 // Start server
-if (process.env.NODE_ENV !== "test") {
+if (require.main === module) {
   app.listen(PORT, HOST, () => {
     console.log(`=======================================================`);
     console.log(`  SHOPY Backend REST API - ITU CN Lab`);
