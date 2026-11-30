@@ -1,5 +1,5 @@
 -- ============================================================================
--- 1. CATEGORIES  TABLE
+-- 1. CATEGORIES  T ABLE
 -- ============================================================================
 CREATE TABLE IF NOT EXISTS categories (
   id VARCHAR(50) PRIMARY KEY,
