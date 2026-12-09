@@ -1,0 +1,135 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <title>CN Lab Secure Portal (BSCS25059)</title>
+  <script crossorigin src="https://unpkg.com/react@18/umd/react.production.min.js"></script>
+  <script crossorigin src="https://unpkg.com/react-dom@18/umd/react-dom.production.min.js"></script>
+  <script src="https://unpkg.com/@babel/standalone/babel.min.js"></script>
+</head>
+<body>
+  <div id="root"></div>
+  <script type="text/babel">
+    const { useState, useEffect } = React;
+    function App() {
+      const [user, setUser] = useState(null);
+      const [view, setView] = useState('login');
+      const [msg, setMsg] = useState('');
+      const [authForm, setAuthForm] = useState({ username: '', password: '', role: 'user' });
+      const [passForm, setPassForm] = useState({ old_password: '', new_password: '' });
+      const [recForm, setRecForm] = useState({ full_name: '', department: '', phone: '' });
+      const [records, setRecords] = useState([]);
+      const [users, setUsers] = useState([]);
+
+      const fetchMe = async () => {
+        const res = await fetch('/api/v1/auth/me');
+        if (res.ok) {
+          const data = await res.json();
+          setUser(data);
+          setView('dashboard');
+          loadRecords();
+          if (data.role === 'admin') loadUsers();
+        } else setUser(null);
+      };
+      const loadRecords = async () => { const r = await fetch('/api/v1/records'); if (r.ok) setRecords(await r.json()); };
+      const loadUsers = async () => { const r = await fetch('/api/v1/admin/users'); if (r.ok) setUsers(await r.json()); };
+      useEffect(() => { fetchMe(); }, []);
+
+      const handleAuth = async (e, endpoint) => {
+        e.preventDefault(); setMsg('');
+        const res = await fetch(`/api/v1/auth/${endpoint}`, {
+          method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(authForm)
+        });
+        const data = await res.json();
+        if (!res.ok) return setMsg(`Error ${res.status}: ${data.detail || 'Failed'}`);
+        if (endpoint === 'register') { setMsg('Registered! Now login.'); setView('login'); }
+        else await fetchMe();
+      };
+      const handleLogout = async () => { await fetch('/api/v1/auth/logout', { method: 'POST' }); setUser(null); setView('login'); };
+      const handleChangePass = async (e) => {
+        e.preventDefault();
+        const res = await fetch('/api/v1/auth/change-password', {
+          method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(passForm)
+        });
+        const data = await res.json();
+        setMsg(res.ok ? 'Password changed!' : `Error: ${data.detail}`);
+      };
+      const handleAddRecord = async (e) => {
+        e.preventDefault();
+        const res = await fetch('/api/v1/records', {
+          method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(recForm)
+        });
+        if (res.ok) { setRecForm({ full_name: '', department: '', phone: '' }); loadRecords(); }
+        else { const d = await res.json(); setMsg(`Error ${res.status}: ${d.detail}`); }
+      };
+      const handleDelete = async (id) => {
+        const res = await fetch(`/api/v1/records/${id}`, { method: 'DELETE' });
+        if (res.ok) loadRecords(); else setMsg(`Admin Only (${res.status})`);
+      };
+
+      return (
+        <div style={{ maxWidth: 720, margin: '40px auto', fontFamily: 'sans-serif', padding: 20 }}>
+          <h2>CN Lab Secure Portal — Docker Stack (BSCS25059)</h2>
+          {msg && <p style={{ padding: 10, background: '#fee', color: '#900' }}>{msg}</p>}
+          {!user ? (
+            <div>
+              <button onClick={() => setView('login')}>Login</button>{' '}
+              <button onClick={() => setView('register')}>Register</button>
+              <form onSubmit={(e) => handleAuth(e, view)} style={{ marginTop: 15, display: 'grid', gap: 10, maxWidth: 320 }}>
+                <h3>{view === 'login' ? 'Login' : 'Register'}</h3>
+                <input placeholder="Username" value={authForm.username} onChange={e => setAuthForm({ ...authForm, username: e.target.value })} required />
+                <input type="password" placeholder="Password" value={authForm.password} onChange={e => setAuthForm({ ...authForm, password: e.target.value })} required />
+                {view === 'register' && (
+                  <select value={authForm.role} onChange={e => setAuthForm({ ...authForm, role: e.target.value })}>
+                    <option value="user">Role: User</option>
+                    <option value="admin">Role: Admin</option>
+                  </select>
+                )}
+                <button type="submit">{view === 'login' ? 'Sign In' : 'Create Account'}</button>
+              </form>
+            </div>
+          ) : (
+            <div>
+              <p>Logged in as <b>{user.username}</b> ({user.role}) | <button onClick={handleLogout}>Logout</button></p>
+              <hr />
+              <h3>Add Student Record (AES-256-GCM Encrypted Phone)</h3>
+              <form onSubmit={handleAddRecord} style={{ display: 'flex', gap: 8, marginBottom: 20 }}>
+                <input placeholder="Full Name" value={recForm.full_name} onChange={e => setRecForm({ ...recForm, full_name: e.target.value })} required />
+                <input placeholder="Department" value={recForm.department} onChange={e => setRecForm({ ...recForm, department: e.target.value })} required />
+                <input placeholder="Phone" value={recForm.phone} onChange={e => setRecForm({ ...recForm, phone: e.target.value })} required />
+                <button type="submit">Save</button>
+              </form>
+              <h3>Stored Records</h3>
+              <table border="1" cellPadding="8" style={{ width: '100%', borderCollapse: 'collapse' }}>
+                <thead><tr><th>ID</th><th>Name</th><th>Dept</th><th>Phone (Decrypted)</th><th>Action</th></tr></thead>
+                <tbody>
+                  {records.map(r => (
+                    <tr key={r.id}>
+                      <td>{r.id}</td><td>{r.full_name}</td><td>{r.department}</td><td>{r.phone}</td>
+                      <td><button onClick={() => handleDelete(r.id)}>Delete (Admin)</button></td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+              {user.role === 'admin' && (
+                <div style={{ marginTop: 20 }}>
+                  <h3>Admin Panel: Registered Users</h3>
+                  <ul>{users.map(u => <li key={u.id}>{u.username} — {u.role}</li>)}</ul>
+                </div>
+              )}
+              <hr style={{ marginTop: 25 }} />
+              <h3>Change Password</h3>
+              <form onSubmit={handleChangePass} style={{ display: 'flex', gap: 8 }}>
+                <input type="password" placeholder="Old Password" value={passForm.old_password} onChange={e => setPassForm({ ...passForm, old_password: e.target.value })} required />
+                <input type="password" placeholder="New Password" value={passForm.new_password} onChange={e => setPassForm({ ...passForm, new_password: e.target.value })} required />
+                <button type="submit">Update</button>
+              </form>
+            </div>
+          )}
+        </div>
+      );
+    }
+    ReactDOM.createRoot(document.getElementById('root')).render(<App />);
+  </script>
+</body>
+</html>

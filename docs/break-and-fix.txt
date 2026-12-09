@@ -1,0 +1,11 @@
+﻿Phase 6: Controlled Break-and-Fix Summary (BSCS25059, BSCS25065)
+
+Scenario A: Backend Service Outage (502 Bad Gateway)
+- Fault: Stopped lab-api.service on VM2 (192.168.59.20).
+- Symptom: Client received 502 Bad Gateway immediately because VM2 returned TCP RST on port 8000 (111: Connection refused in /var/log/nginx/error.log).
+- Fix: Restarted service via sudo systemctl start lab-api; endpoint restored to 200 OK.
+
+Scenario B: Firewall Drop on Internal API Port (504 Gateway Time-out)
+- Fault: Removed UFW rule allow from 192.168.59.10 to any port 8000 proto tcp on VM2.
+- Symptom: Request stalled and returned 504 Gateway Time-out because UFW silently dropped SYN packets (110: Connection timed out in Nginx error log).
+- Fix: Re-added sudo ufw allow from 192.168.59.10 to any port 8000 proto tcp; endpoint restored to 200 OK.

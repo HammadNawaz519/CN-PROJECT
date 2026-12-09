@@ -1,0 +1,13 @@
+[Unit]
+Description=CN Lab FastAPI Backend
+After=network.target mysql.service
+
+[Service]
+User=api-59
+WorkingDirectory=/home/api-59/lab-api
+EnvironmentFile=/home/api-59/lab-api/.env
+ExecStart=/home/api-59/lab-api/venv/bin/uvicorn main:app --host 192.168.59.20 --port 8000 --proxy-headers --forwarded-allow-ips="*"
+Restart=always
+
+[Install]
+WantedBy=multi-user.target
